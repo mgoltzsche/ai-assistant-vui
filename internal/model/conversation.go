@@ -29,7 +29,15 @@ type Conversation struct {
 	requestCounter int64
 	cancelFuncs    []context.CancelFunc
 	state          ConversationState
+	toolLimits     ToolResultLimits
 	mutex          sync.Mutex
+}
+
+// ToolResultLimits bounds the size of tool call results stored in a conversation
+// to keep requests within the model's context size. Zero values disable the limit.
+type ToolResultLimits struct {
+	MaxChars      int // maximum size of a single tool result
+	MaxTotalChars int // maximum total size of all stored tool results, oldest results are truncated first
 }
 
 func FormatMessage(m llms.MessageContent) string {
@@ -57,7 +65,7 @@ func formatMessageParts(parts []llms.ContentPart) string {
 	return strings.Join(strs, "")
 }
 
-func NewConversation(reqNum int64, topicFadeDuration time.Duration) *Conversation {
+func NewConversation(reqNum int64, topicFadeDuration time.Duration, toolLimits ToolResultLimits) *Conversation {
 	messages := make([]llms.MessageContent, 0, 50)
 
 	return &Conversation{
@@ -68,6 +76,7 @@ func NewConversation(reqNum int64, topicFadeDuration time.Duration) *Conversatio
 				Topics: NewFadingTopics(topicFadeDuration),
 			},
 		},
+		toolLimits: toolLimits,
 	}
 }
 
@@ -153,6 +162,10 @@ func (c *Conversation) AddToolCallResponse(requestNum int64, call llms.ToolCall,
 		return
 	}
 
+	if c.toolLimits.MaxChars > 0 {
+		result = TruncateMiddle(result, c.toolLimits.MaxChars)
+	}
+
 	c.state.Messages = append(c.state.Messages,
 		llms.MessageContent{
 			Role:  llms.ChatMessageTypeAI,
@@ -166,6 +179,96 @@ func (c *Conversation) AddToolCallResponse(requestNum int64, call llms.ToolCall,
 				Content:    result,
 			}},
 		})
+
+	c.enforceToolResultBudget()
+}
+
+// enforceToolResultBudget truncates the oldest tool call results when the total size
+// of all stored results exceeds the configured budget. Expects the mutex to be held.
+func (c *Conversation) enforceToolResultBudget() {
+	if c.toolLimits.MaxTotalChars <= 0 {
+		return
+	}
+
+	remaining := c.toolLimits.MaxTotalChars
+	for i := len(c.state.Messages) - 1; i >= 0; i-- {
+		msg := c.state.Messages[i]
+		if msg.Role != llms.ChatMessageTypeTool {
+			continue
+		}
+		for j, part := range msg.Parts {
+			resp, ok := part.(llms.ToolCallResponse)
+			if !ok {
+				continue
+			}
+			if len(resp.Content) > remaining {
+				if remaining > minToolResultKeepChars {
+					resp.Content = TruncateMiddle(resp.Content, remaining)
+				} else {
+					resp.Content = "[truncated]"
+				}
+				msg.Parts[j] = resp
+			}
+			remaining -= len(resp.Content)
+			if remaining < 0 {
+				remaining = 0
+			}
+		}
+	}
+}
+
+// minToolResultKeepChars is the minimum content a tool result keeps when squeezed by the
+// total budget, before it is replaced by a placeholder entirely.
+const minToolResultKeepChars = 200
+
+// TrimMessages removes older messages keeping the last keepLast ones in order to
+// reduce the request size after a context size overflow.
+// Leading tool responses whose tool call was trimmed away are dropped as well.
+// It reports whether anything was removed.
+func (c *Conversation) TrimMessages(keepLast int) bool {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+
+	if keepLast < 1 {
+		keepLast = 1
+	}
+	if len(c.state.Messages) <= keepLast {
+		return false
+	}
+
+	trimmed := c.state.Messages[len(c.state.Messages)-keepLast:]
+	for len(trimmed) > 1 && trimmed[0].Role == llms.ChatMessageTypeTool {
+		trimmed = trimmed[1:]
+	}
+
+	c.state.Messages = trimmed
+
+	return true
+}
+
+// TruncateMiddle shortens s to at most maxChars characters keeping the head and the
+// tail separated by a truncation marker, splitting at character (rune) boundaries.
+func TruncateMiddle(s string, maxChars int) string {
+	if maxChars <= 0 {
+		return s
+	}
+	runes := []rune(s)
+	if len(runes) <= maxChars {
+		return s
+	}
+
+	marker := []rune(fmt.Sprintf("\n[...truncated %d characters...]\n", len(runes)-maxChars))
+	keep := maxChars - len(marker)
+	if keep <= 0 {
+		return string(runes[:maxChars])
+	}
+	head := keep * 7 / 10
+	if head < 1 {
+		head = 1
+	}
+	tail := keep - head
+
+	return string(runes[:head]) + string(marker) + string(runes[len(runes)-tail:])
 }
 
 func (c *Conversation) addMessage(requestNum int64, msg llms.MessageContent) bool {

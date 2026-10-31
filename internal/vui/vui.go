@@ -27,7 +27,11 @@ func AudioPipeline(ctx context.Context, cfg config.Configuration, mcpServers mcp
 	}()
 
 	systemPrompt := renderPromptTemplate(strings.Join(cfg.Prompt, "\n"), cfg.WakeWord)
-	conversation := model.NewConversation(1, time.Duration(cfg.TopicFadeDuration))
+	toolLimits := model.ToolResultLimits{
+		MaxChars:      cfg.MaxToolResultChars,
+		MaxTotalChars: cfg.MaxToolResultsTotalChars,
+	}
+	conversation := model.NewConversation(1, time.Duration(cfg.TopicFadeDuration), toolLimits)
 	tools, err := mcp.ToolProvider(mcpServers, cfg.Tools)
 	if err != nil {
 		return nil, nil, fmt.Errorf("init main tools: %w", err)
@@ -57,7 +61,7 @@ func AudioPipeline(ctx context.Context, cfg config.Configuration, mcpServers mcp
 		LLMConfig:           llmConfig,
 		Temperature:         cfg.Temperature,
 		FrequencyPenalty:    1.5,
-		MaxTokens:           0,
+		MaxTokens:           cfg.MaxCompletionTokens,
 		StripResponsePrefix: fmt.Sprintf("%s:", wakewordFilter.WakeWord),
 		MaxTurns:            5,
 	}
@@ -74,6 +78,7 @@ func AudioPipeline(ctx context.Context, cfg config.Configuration, mcpServers mcp
 			Tools:        agentTools,
 			SystemPrompt: renderPromptTemplate(strings.Join(a.Prompt, "\n"), cfg.WakeWord),
 			LLM:          llm,
+			ToolLimits:   toolLimits,
 		}
 	}
 

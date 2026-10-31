@@ -18,6 +18,7 @@ type Agent struct {
 	SystemPrompt string
 	Tools        tools.ToolProvider
 	LLM          LLM
+	ToolLimits   model.ToolResultLimits
 }
 
 func (a *Agent) Definition() llms.FunctionDefinition {
@@ -51,7 +52,7 @@ func (a *Agent) invoke(ctx context.Context, prompt string, reqNum int64, ch chan
 		return err
 	}
 
-	conv := model.NewConversation(reqNum-1, 0) // Ephemeral agent conversation, topic fading is disabled.
+	conv := model.NewConversation(reqNum-1, 0, a.ToolLimits) // Ephemeral agent conversation, topic fading is disabled.
 
 	conv.AddUserRequest(llms.TextPart(prompt))
 

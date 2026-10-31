@@ -11,6 +11,14 @@ import (
 // DefaultTopicFadeDuration is the topic fade duration applied by FromFile when the config file does not set topicFadeDuration.
 const DefaultTopicFadeDuration = Duration(30 * time.Minute)
 
+// Default tool result and completion size limits applied by FromFile when the config file does not set them,
+// keeping requests within small model context sizes (e.g. 8k tokens). Zero values disable the respective limit.
+const (
+	DefaultMaxToolResultChars       = 2000
+	DefaultMaxToolResultsTotalChars = 6000
+	DefaultMaxCompletionTokens      = 512
+)
+
 // Duration is a time.Duration that can be parsed from a string such as "30m" as well as from a number of nanoseconds.
 type Duration time.Duration
 
@@ -37,23 +45,26 @@ func (d Duration) String() string {
 }
 
 type Configuration struct {
-	ServerURL         string               `json:"serverURL"`
-	APIKey            string               `json:"apiKey"`
-	InputDevice       string               `json:"inputDevice,omitempty"`
-	OutputDevice      string               `json:"outputDevice,omitempty"`
-	MinVolume         int                  `json:"minVolume,omitempty"`
-	VADEnabled        bool                 `json:"vadEnabled,omitempty"`
-	VADModelPath      string               `json:"vadModelPath,omitempty"`
-	STTModel          string               `json:"sttModel,omitempty"`
-	TTSModel          string               `json:"ttsModel,omitempty"`
-	TTSVoice          string               `json:"ttsVoice,omitempty"`
-	ChatModel         string               `json:"chatModel,omitempty"`
-	Temperature       float64              `json:"temperature,omitempty"`
-	WakeWord          string               `json:"wakeWord,omitempty"`
-	IntroPrompt       string               `json:"introPrompt,omitempty"`
-	TopicFadeDuration Duration             `json:"topicFadeDuration,omitempty"` // Defaults to DefaultTopicFadeDuration when unset in the config file, 0 disables topic fading.
-	MCPServers        map[string]MCPServer `json:"mcpServers,omitempty"`
-	Agents            []AgentDefinition    `json:"agents,omitempty"`
+	ServerURL                string               `json:"serverURL"`
+	APIKey                   string               `json:"apiKey"`
+	InputDevice              string               `json:"inputDevice,omitempty"`
+	OutputDevice             string               `json:"outputDevice,omitempty"`
+	MinVolume                int                  `json:"minVolume,omitempty"`
+	VADEnabled               bool                 `json:"vadEnabled,omitempty"`
+	VADModelPath             string               `json:"vadModelPath,omitempty"`
+	STTModel                 string               `json:"sttModel,omitempty"`
+	TTSModel                 string               `json:"ttsModel,omitempty"`
+	TTSVoice                 string               `json:"ttsVoice,omitempty"`
+	ChatModel                string               `json:"chatModel,omitempty"`
+	Temperature              float64              `json:"temperature,omitempty"`
+	WakeWord                 string               `json:"wakeWord,omitempty"`
+	IntroPrompt              string               `json:"introPrompt,omitempty"`
+	TopicFadeDuration        Duration             `json:"topicFadeDuration,omitempty"`        // Defaults to DefaultTopicFadeDuration when unset in the config file, 0 disables topic fading.
+	MaxToolResultChars       int                  `json:"maxToolResultChars,omitempty"`       // Defaults to DefaultMaxToolResultChars when unset, 0 disables truncation.
+	MaxToolResultsTotalChars int                  `json:"maxToolResultsTotalChars,omitempty"` // Defaults to DefaultMaxToolResultsTotalChars when unset, 0 disables the aggregate budget.
+	MaxCompletionTokens      int                  `json:"maxCompletionTokens,omitempty"`      // Defaults to DefaultMaxCompletionTokens when unset, 0 leaves the completion length uncapped.
+	MCPServers               map[string]MCPServer `json:"mcpServers,omitempty"`
+	Agents                   []AgentDefinition    `json:"agents,omitempty"`
 	AgentDefinition
 }
 

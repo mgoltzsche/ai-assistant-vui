@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/mgoltzsche/ai-assistant-vui/internal/model"
 	"github.com/mgoltzsche/ai-assistant-vui/internal/tools"
@@ -52,8 +53,12 @@ type HTTPDoer interface {
 
 func (c *LLM) ChatCompletion(ctx context.Context, reqNum int64, systemPrompt string, fn []tools.Tool, conv *model.Conversation, ch chan<- ResponseChunk) error {
 	if c.llm == nil {
+		httpClient := c.HTTPClient
+		if httpClient != nil {
+			httpClient = &statusErrorDoer{delegate: httpClient}
+		}
 		llm, err := openai.New(
-			openai.WithHTTPClient(c.HTTPClient),
+			openai.WithHTTPClient(httpClient),
 			openai.WithBaseURL(c.ServerURL+"/v1"),
 			openai.WithToken(c.APIKey),
 			openai.WithModel(c.Model),
@@ -87,6 +92,7 @@ func (c *LLM) ChatCompletion(ctx context.Context, reqNum int64, systemPrompt str
 		Ch:         ch,
 	})*/
 	turn := 0
+	var transientRetries, overflowRetries, errorRetries int
 
 	for {
 		turn++
@@ -106,11 +112,51 @@ func (c *LLM) ChatCompletion(ctx context.Context, reqNum int64, systemPrompt str
 			return ctx.Err()
 		}
 
-		if _, ok := err.(*reconcileError); !ok {
-			slog.Warn(err.Error())
+		if _, ok := err.(*reconcileError); ok {
+			continue // tool call round-trip, request the next completion
 		}
+
+		slog.Warn(err.Error())
+
+		errorRetries++
+		if errorRetries > maxErrorRetries {
+			return fmt.Errorf("chat completion failed after %d retries: %w", errorRetries-1, err)
+		}
+
+		if IsContextOverflow(err) {
+			if overflowRetries >= maxOverflowRetries || !conv.TrimMessages(1) {
+				return fmt.Errorf("chat completion failed: conversation exceeds the model context size, trimming did not help: %w", err)
+			}
+			overflowRetries++
+			slog.Warn("trimmed conversation history to reduce the context size")
+			continue
+		}
+
+		if isPermanentError(err) {
+			return fmt.Errorf("chat completion failed: %w", err)
+		}
+
+		if isTransientError(err) {
+			if transientRetries >= maxTransientRetries {
+				return fmt.Errorf("chat completion failed after %d retries: %w", transientRetries, err)
+			}
+			transientRetries++
+			select {
+			case <-time.After(time.Duration(transientRetries) * time.Second):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		// Other errors (e.g. failed tool calls) are retried as before,
+		// bounded by the general error budget and the MaxTurns tool stripping.
 	}
 }
+
+const (
+	maxErrorRetries     = 8 // general budget for non-reconcile errors per request
+	maxTransientRetries = 3 // retries for 429/5xx errors with backoff
+	maxOverflowRetries  = 2 // trim-and-retry attempts on context size overflow
+)
 
 func (c *LLM) WarmupChatCompletion(ctx context.Context, reqNum int64, systemPrompt string, toolDefs []tools.Tool, conv *model.Conversation) error {
 	// TODO: differentiate logs of warmup requests from real ones somehow.

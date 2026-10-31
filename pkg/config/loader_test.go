@@ -48,3 +48,31 @@ func TestFromFileTopicFadeDuration(t *testing.T) {
 		})
 	}
 }
+
+func TestFromFileSizeLimitDefaults(t *testing.T) {
+	t.Run("defaults applied when unset", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(path, []byte("serverURL: http://localhost:8080\n"), 0600))
+
+		cfg, err := FromFile(path)
+		require.NoError(t, err)
+
+		assert.Equal(t, DefaultMaxToolResultChars, cfg.MaxToolResultChars)
+		assert.Equal(t, DefaultMaxToolResultsTotalChars, cfg.MaxToolResultsTotalChars)
+		assert.Equal(t, DefaultMaxCompletionTokens, cfg.MaxCompletionTokens)
+	})
+
+	t.Run("explicit values and disabling", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(path, []byte(
+			"maxToolResultChars: 1000\nmaxToolResultsTotalChars: 0\nmaxCompletionTokens: 256\n",
+		), 0600))
+
+		cfg, err := FromFile(path)
+		require.NoError(t, err)
+
+		assert.Equal(t, 1000, cfg.MaxToolResultChars)
+		assert.Equal(t, 0, cfg.MaxToolResultsTotalChars)
+		assert.Equal(t, 256, cfg.MaxCompletionTokens)
+	})
+}

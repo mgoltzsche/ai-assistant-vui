@@ -36,8 +36,12 @@ type ConversationCompaction struct {
 
 func (c *ConversationCompaction) RunCompaction(ctx context.Context, conv *model.Conversation, warmup func(context.Context, *model.Conversation) error) error {
 	if c.llm == nil {
+		httpClient := HTTPDoer(c.HTTPClient)
+		if c.HTTPClient != nil {
+			httpClient = &statusErrorDoer{delegate: c.HTTPClient}
+		}
 		llm, err := openai.New(
-			openai.WithHTTPClient(c.HTTPClient),
+			openai.WithHTTPClient(httpClient),
 			openai.WithBaseURL(c.ServerURL+"/v1"),
 			openai.WithToken(c.APIKey),
 			openai.WithModel(c.Model),
@@ -117,7 +121,7 @@ func (c *ConversationCompaction) RunCompaction(ctx context.Context, conv *model.
 	state.Messages = state.Messages[offset:]
 
 	// Create a new warmup conversation from scratch in order to warm up the cache for the compacted state.
-	warmupConv := model.NewConversation(state.RequestNum, 0) // The topic fade duration is carried by the state.
+	warmupConv := model.NewConversation(state.RequestNum, 0, model.ToolResultLimits{}) // The topic fade duration is carried by the state.
 	warmupConv.SetState(state)
 	err = warmup(ctx, warmupConv)
 	if err != nil {
