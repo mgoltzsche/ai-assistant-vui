@@ -38,7 +38,7 @@ func (a *Agent) Definition() llms.FunctionDefinition {
 	}
 }
 
-func (a *Agent) AsTool(reqNum int64, ch chan<- ResponseChunk) *AgentTool {
+func (a *Agent) AsTool(reqNum int64, ch ResponseSink) *AgentTool {
 	return &AgentTool{
 		Agent:      a,
 		RequestNum: reqNum,
@@ -46,7 +46,7 @@ func (a *Agent) AsTool(reqNum int64, ch chan<- ResponseChunk) *AgentTool {
 	}
 }
 
-func (a *Agent) invoke(ctx context.Context, prompt string, reqNum int64, ch chan<- ResponseChunk) error {
+func (a *Agent) invoke(ctx context.Context, prompt string, reqNum int64, ch ResponseSink) error {
 	tools, err := a.Tools.Tools(ctx)
 	if err != nil {
 		return err
@@ -69,7 +69,7 @@ func (a *Agent) invoke(ctx context.Context, prompt string, reqNum int64, ch chan
 type AgentTool struct {
 	*Agent
 	RequestNum int64
-	Ch         chan<- ResponseChunk
+	Ch         ResponseSink
 }
 
 func (a *AgentTool) Definition() llms.FunctionDefinition {

@@ -13,7 +13,7 @@ import (
 
 type answerTool struct {
 	RequestNum int64
-	Ch         chan<- ResponseChunk
+	Ch         ResponseSink
 }
 
 func (f *answerTool) Definition() llms.FunctionDefinition {
@@ -47,11 +47,11 @@ func (f *answerTool) Call(ctx context.Context, arguments string) (string, error)
 		return "", errors.New("no message provided")
 	}
 
-	f.Ch <- ResponseChunk{
+	f.Ch.Send(ResponseChunk{
 		Type:       model.MessageTypeChunk,
 		RequestNum: f.RequestNum,
 		Text:       msg,
-	}
+	})
 
 	return "", &ResponseDelegated{errors.New("response delegated")}
 }

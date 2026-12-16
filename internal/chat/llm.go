@@ -19,6 +19,16 @@ import (
 
 type ResponseChunk = model.Message
 
+// ResponseSink receives the response chunks of a chat completion.
+type ResponseSink interface {
+	Send(ResponseChunk)
+}
+
+// ResponseChan adapts a channel of response chunks to a ResponseSink.
+type ResponseChan chan<- ResponseChunk
+
+func (c ResponseChan) Send(chunk ResponseChunk) { c <- chunk }
+
 type ResponseDelegated struct {
 	error
 }
@@ -51,7 +61,7 @@ type HTTPDoer interface {
 	Do(*http.Request) (*http.Response, error)
 }
 
-func (c *LLM) ChatCompletion(ctx context.Context, reqNum int64, systemPrompt string, fn []tools.Tool, conv *model.Conversation, ch chan<- ResponseChunk) error {
+func (c *LLM) ChatCompletion(ctx context.Context, reqNum int64, systemPrompt string, fn []tools.Tool, conv *model.Conversation, ch ResponseSink) error {
 	if c.llm == nil {
 		httpClient := c.HTTPClient
 		if httpClient != nil {
@@ -173,12 +183,12 @@ func (c *LLM) WarmupChatCompletion(ctx context.Context, reqNum int64, systemProm
 	}()
 
 	fns := tools.NewCallLoopPreventingProvider(toolDefs)
-	_, err := c.generateContent(ctx, reqNum, systemPrompt, fns, conv, ignore)
+	_, err := c.generateContent(ctx, reqNum, systemPrompt, fns, conv, ResponseChan(ignore))
 
 	return err
 }
 
-func (c *LLM) createChatCompletion(ctx context.Context, reqNum int64, systemPrompt string, fns *tools.CallLoopPreventingProvider, conv *model.Conversation, ch chan<- ResponseChunk) error {
+func (c *LLM) createChatCompletion(ctx context.Context, reqNum int64, systemPrompt string, fns *tools.CallLoopPreventingProvider, conv *model.Conversation, ch ResponseSink) error {
 	if conv.RequestCounter() > reqNum {
 		return nil // skip outdated request (user requested something else)
 	}
@@ -218,7 +228,7 @@ func (c *LLM) createChatCompletion(ctx context.Context, reqNum int64, systemProm
 	return nil
 }
 
-func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt string, fns *tools.CallLoopPreventingProvider, conv *model.Conversation, ch chan<- ResponseChunk) ([]aiToolCall, error) {
+func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt string, fns *tools.CallLoopPreventingProvider, conv *model.Conversation, ch ResponseSink) ([]aiToolCall, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -334,19 +344,19 @@ func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt st
 	return tools
 }*/
 
-func (c *LLM) emitResponseChunk(chunk string, reqNum int64, ch chan<- ResponseChunk) {
-	ch <- ResponseChunk{
+func (c *LLM) emitResponseChunk(chunk string, reqNum int64, ch ResponseSink) {
+	ch.Send(ResponseChunk{
 		Type:       model.MessageTypeChunk,
 		RequestNum: reqNum,
 		Text:       strings.TrimPrefix(chunk, c.StripResponsePrefix),
-	}
+	})
 }
 
 type reconcileError struct {
 	error
 }
 
-func handleToolCall(ctx context.Context, toolCall llms.ToolCall, reqNum int64, fns *tools.CallLoopPreventingProvider, conv *model.Conversation, ch chan<- ResponseChunk) error {
+func handleToolCall(ctx context.Context, toolCall llms.ToolCall, reqNum int64, fns *tools.CallLoopPreventingProvider, conv *model.Conversation, ch ResponseSink) error {
 	call := toolCall.FunctionCall
 
 	callAllowed, err := fns.IsToolCallAllowed(call)
@@ -362,12 +372,12 @@ func handleToolCall(ctx context.Context, toolCall llms.ToolCall, reqNum int64, f
 	if toolCall.FunctionCall.Name != "answer" {
 		infos := []string{fmt.Sprintf("Let me use my %q tool.", call.Name)}
 		for _, sentence := range infos {
-			ch <- ResponseChunk{
+			ch.Send(ResponseChunk{
 				Type:       model.MessageTypeChunk,
 				RequestNum: reqNum,
 				Text:       sentence,
 				UserOnly:   true,
-			}
+			})
 		}
 	}
 

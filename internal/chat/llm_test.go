@@ -32,7 +32,7 @@ func TestChatCompletionReturnsOnPermanentError(t *testing.T) {
 	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
 	ch := make(chan ResponseChunk, 10)
 
-	err := llm.ChatCompletion(context.Background(), 1, "system prompt", nil, conv, ch)
+	err := llm.ChatCompletion(context.Background(), 1, "system prompt", nil, conv, ResponseChan(ch))
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "model not found")
@@ -59,7 +59,7 @@ func TestChatCompletionTrimsOnContextOverflow(t *testing.T) {
 	conv.AddAIResponse(2, "bye")
 	ch := make(chan ResponseChunk, 10)
 
-	err := llm.ChatCompletion(context.Background(), 2, "system prompt", nil, conv, ch)
+	err := llm.ChatCompletion(context.Background(), 2, "system prompt", nil, conv, ResponseChan(ch))
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "context size")

@@ -10,6 +10,10 @@ import (
 	"github.com/mgoltzsche/ai-assistant-vui/internal/model"
 )
 
+// endOfResponseToken is the end-of-sequence token that some inference servers
+// append to the response instead of terminating the stream.
+const endOfResponseToken = "</s>"
+
 // ChunksToSentences receives a stream of chunks and returns a stream of sentences.
 func ChunksToSentences(chunks <-chan ResponseChunk) <-chan ResponseChunk {
 	ch := make(chan ResponseChunk)
@@ -56,7 +60,7 @@ func ChunksToSentences(chunks <-chan ResponseChunk) <-chan ResponseChunk {
 					ch <- ResponseChunk{
 						Type:       model.MessageTypeChunk,
 						RequestNum: chunk.RequestNum,
-						Text:       strings.TrimSuffix(buf.String(), "</s>"),
+						Text:       strings.TrimSuffix(buf.String(), endOfResponseToken),
 					}
 				}
 

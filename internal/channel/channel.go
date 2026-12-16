@@ -60,7 +60,7 @@ func newChannel(ctx context.Context, cfg config.Configuration, mcpServers mcp.Se
 				}
 			}
 
-			if m.UserOnly || m.Role != model.RoleAssistant || conversation.AddAIResponse(m.RequestNum, m.Text) {
+			if m.UserOnly || m.Role != model.RoleAssistant || len(m.Text) > 0 {
 				if m.UserOnly && m.Role == model.RoleAssistant {
 					slog.Info(fmt.Sprintf("assistant: %s", m.Text))
 				}

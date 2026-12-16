@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 
 	"github.com/mgoltzsche/ai-assistant-vui/internal/model"
@@ -26,6 +27,7 @@ type Completer struct {
 
 func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionRequest, conv *model.Conversation) (<-chan ResponseChunk, error) {
 	ch := make(chan ResponseChunk, 50)
+	recorder := &responseRecorder{output: ch, conv: conv}
 
 	go func() {
 		defer close(ch)
@@ -40,17 +42,17 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 				defer wg.Done()
 
 				introPrompt := fmt.Sprintf("%s\n%s", c.SystemPrompt, c.IntroPrompt)
-				conv.AddUserRequest(llms.TextPart("Hi")) // LocalAI 4 requires user message
+				introReqNum := conv.AddUserRequest(llms.TextPart("Hi")) // LocalAI 4 requires user message
 
-				err := c.LLM.ChatCompletion(ctx, conv.RequestCounter(), introPrompt, nil, conv, ch)
+				err := c.LLM.ChatCompletion(ctx, introReqNum, introPrompt, nil, conv, recorder)
 				if err != nil {
 					slog.Error("failed to generate greeting", "err", err)
 				}
 
-				ch <- ResponseChunk{
+				recorder.Send(ResponseChunk{
 					Type:       model.MessageTypeEnd,
-					RequestNum: conv.RequestCounter(),
-				}
+					RequestNum: introReqNum,
+				})
 			}()
 		}
 
@@ -59,34 +61,34 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 			if err != nil {
 				slog.Error("failed to load tools", "err", err)
 
-				ch <- ResponseChunk{
+				recorder.Send(ResponseChunk{
 					Type:       model.MessageTypeChunk,
 					RequestNum: req.RequestNum,
 					Text:       fmt.Sprintf("WARNING: cannot access tools: %s", err),
-				}
+				})
 			}
 
 			for _, agent := range c.Agents {
-				toolDefs = append(toolDefs, agent.AsTool(req.RequestNum, ch))
+				toolDefs = append(toolDefs, agent.AsTool(req.RequestNum, recorder))
 			}
 
-			err = c.LLM.ChatCompletion(ctx, req.RequestNum, c.SystemPrompt, toolDefs, conv, ch)
+			err = c.LLM.ChatCompletion(ctx, req.RequestNum, c.SystemPrompt, toolDefs, conv, recorder)
 			if err != nil {
 				slog.Error("chat completion failed", "err", err)
 
-				ch <- ResponseChunk{
+				recorder.Send(ResponseChunk{
 					Type:       model.MessageTypeChunk,
 					RequestNum: req.RequestNum,
 					Text:       fmt.Sprintf("ERROR: Failed to generate AI response: %s", err),
-				}
+				})
 			}
 
 			slog.Debug("end of response")
 
-			ch <- ResponseChunk{
+			recorder.Send(ResponseChunk{
 				Type:       model.MessageTypeEnd,
 				RequestNum: req.RequestNum,
-			}
+			})
 
 			err = c.Compaction.RunCompaction(ctx, conv, func(ctx context.Context, warmupConv *model.Conversation) error {
 				return c.LLM.WarmupChatCompletion(ctx, req.RequestNum, c.SystemPrompt, toolDefs, warmupConv)
@@ -98,4 +100,42 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 	}()
 
 	return ch, nil
+}
+
+// responseRecorder forwards the response chunks to the output channel and records
+// the full assistant response in the conversation at the end of each response.
+//
+// Recording the response here instead of at the playback stage keeps the conversation
+// history independent of the audio pipeline: the response becomes part of the
+// conversation before the next step of the completion loop (e.g. the conversation
+// compaction) reads the conversation state.
+//
+// Responses of outdated requests are dropped by the conversation, that is responses
+// that were interrupted by a new user request are not recorded.
+type responseRecorder struct {
+	output   chan<- ResponseChunk
+	conv     *model.Conversation
+	mutex    sync.Mutex
+	response strings.Builder
+}
+
+func (r *responseRecorder) Send(chunk ResponseChunk) {
+	switch chunk.Type {
+	case model.MessageTypeChunk:
+		if !chunk.UserOnly {
+			// User-only chunks are played to the user but they are not part of the conversation.
+			r.mutex.Lock()
+			r.response.WriteString(chunk.Text)
+			r.mutex.Unlock()
+		}
+	case model.MessageTypeEnd:
+		r.mutex.Lock()
+		text := strings.TrimSuffix(r.response.String(), endOfResponseToken)
+		r.response.Reset()
+		r.mutex.Unlock()
+
+		r.conv.AddAIResponse(chunk.RequestNum, text)
+	}
+
+	r.output <- chunk
 }
