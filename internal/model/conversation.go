@@ -104,6 +104,10 @@ func (c *Conversation) State() ConversationState {
 	// can detect states that were taken before more recent requests.
 	state := c.state
 	state.RequestNum = c.requestCounter
+	// Copy the messages so the snapshot doesn't share the live slice's
+	// backing array, concurrent appends to the conversation would
+	// otherwise mutate the snapshot and race with reads from it.
+	state.Messages = copyMessages(state.Messages)
 
 	return state
 }
@@ -119,7 +123,22 @@ func (c *Conversation) SetState(state ConversationState) {
 
 	slog.Debug("update conversation state", "state", state)
 
+	// Copy the messages so the stored state doesn't alias the caller's slice,
+	// which may still be appended to after this call, e.g. by a compaction
+	// that keeps working with its snapshot.
+	state.Messages = copyMessages(state.Messages)
+
 	c.state = state
+}
+
+// copyMessages returns a copy of msgs with its own backing array, nil is preserved.
+func copyMessages(msgs []llms.MessageContent) []llms.MessageContent {
+	if msgs == nil {
+		return nil
+	}
+	result := make([]llms.MessageContent, len(msgs))
+	copy(result, msgs)
+	return result
 }
 
 func (c *Conversation) AddUserRequest(msgContent llms.ContentPart) int64 {

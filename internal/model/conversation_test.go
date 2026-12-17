@@ -190,3 +190,71 @@ func TestSetStateAcceptsCurrentState(t *testing.T) {
 	require.Len(t, msgs, 1, "an up-to-date state must be committed")
 	assert.Equal(t, llms.ChatMessageTypeAI, msgs[0].Role)
 }
+
+func TestStateCopiesMessages(t *testing.T) {
+	conv := NewConversation(1, 0, ToolResultLimits{})
+	reqNum := conv.AddUserRequest(llms.TextPart("hi"))
+	conv.AddAIResponse(reqNum, "hello")
+
+	snapshot := conv.State()
+
+	// A same-role merge mutates the last message of the live history in place,
+	// it must not be visible in the snapshot.
+	conv.AddAIResponse(reqNum, " later")
+	require.Len(t, snapshot.Messages, 2)
+	assert.Len(t, snapshot.Messages[1].Parts, 1,
+		"the snapshot must not share the live message slice's backing array")
+
+	// Appending new messages to the live conversation must not be visible in the snapshot.
+	conv.AddUserRequest(llms.TextPart("next question"))
+	assert.Len(t, snapshot.Messages, 2, "the snapshot must not see messages added after it was taken")
+
+	// Appending to the snapshot must not affect the live conversation either.
+	snapshot.Messages = append(snapshot.Messages, llms.TextParts(llms.ChatMessageTypeAI, "injected"))
+	assert.Len(t, conv.State().Messages, 3)
+}
+
+func TestSetStateCopiesMessages(t *testing.T) {
+	conv := NewConversation(1, 0, ToolResultLimits{})
+
+	// A state slice with spare capacity, like a compaction snapshot resliced from a larger slice.
+	msgs := make([]llms.MessageContent, 0, 4)
+	msgs = append(msgs, llms.TextParts(llms.ChatMessageTypeHuman, "hi"))
+	conv.SetState(ConversationState{RequestNum: 1, Messages: msgs})
+
+	// The conversation records a response through the committed state...
+	conv.AddAIResponse(1, "hello")
+	// ...while the caller keeps appending to its own slice afterwards.
+	msgs = append(msgs, llms.TextParts(llms.ChatMessageTypeAI, "injected"))
+
+	stateMsgs := conv.State().Messages
+	require.Len(t, stateMsgs, 2)
+	assert.Equal(t, "hello", formatMessageParts(stateMsgs[1].Parts),
+		"appends to the committed state must not leak into the conversation")
+}
+
+func TestStateConcurrentWithAppends(t *testing.T) {
+	// Run with -race: reading a snapshot while the conversation is appended to
+	// must not touch a shared backing array.
+	conv := NewConversation(1, 0, ToolResultLimits{})
+	reqNum := conv.AddUserRequest(llms.TextPart("hi"))
+	conv.AddAIResponse(reqNum, "hello")
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 200; i++ {
+			for _, msg := range conv.State().Messages {
+				_ = FormatMessage(msg)
+			}
+		}
+	}()
+
+	for i := 0; i < 200; i++ {
+		reqNum := conv.AddUserRequest(llms.TextPart("question"))
+		conv.AddAIResponse(reqNum, "answer")
+		// A same-role merge mutates the last message of the shared array in place.
+		conv.AddAIResponse(reqNum, " follow-up")
+	}
+	<-done
+}
