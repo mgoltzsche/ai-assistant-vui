@@ -9,14 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/mgoltzsche/ai-assistant-vui/internal/model"
 	"github.com/tmc/langchaingo/llms"
 	"github.com/tmc/langchaingo/llms/openai"
 	"gopkg.in/yaml.v3"
 )
-
-var conversationStateSchema = conversationStateJSONSchema()
 
 // conversationStateDelta is the LLM-facing shape of the conversation state:
 // plain strings without timestamps, timestamps are managed in code.
@@ -24,6 +21,10 @@ type conversationStateDelta struct {
 	Topics []string `json:"topics"`
 	Facts  []string `json:"facts"`
 }
+
+// conversationStateJSONFormat is the JSON shape the compaction LLM must
+// respond with. Single source of truth for the prompts below.
+const conversationStateJSONFormat = `{"topics": ["topic1", "topic2"], "facts": ["fact1", "fact2"]}`
 
 type ConversationCompaction struct {
 	LLMConfig
@@ -45,14 +46,6 @@ func (c *ConversationCompaction) RunCompaction(ctx context.Context, conv *model.
 			openai.WithBaseURL(c.ServerURL+"/v1"),
 			openai.WithToken(c.APIKey),
 			openai.WithModel(c.Model),
-			openai.WithResponseFormat(&openai.ResponseFormat{
-				Type: "json_schema",
-				JSONSchema: &openai.ResponseFormatJSONSchema{
-					Name:   "state",
-					Strict: true,
-					Schema: conversationStateSchema,
-				},
-			}),
 		)
 		if err != nil {
 			return err
@@ -76,15 +69,28 @@ func (c *ConversationCompaction) RunCompaction(ctx context.Context, conv *model.
 		return fmt.Errorf("marshal conversation state: %w", err)
 	}
 
-	systemPrompt := fmt.Sprintf("Extract the topics and facts that are actively discussed in the chat history following these instructions.\nOnly include topics and facts which that chat history actively mentions or discusses. Never copy entries from the existing state below unless they are discussed in the chat history.\nWhen an entry refers to the same topic or fact as an existing entry reuse its exact wording.\nExisting state:\n%s", string(b))
+	systemPrompt := fmt.Sprintf("Extract the topics and facts that are actively discussed in the chat history following these instructions.\nOnly include topics and facts which that chat history actively mentions or discusses. Never copy entries from the existing state below unless they are discussed in the chat history.\nWhen an entry refers to the same topic or fact as an existing entry reuse its exact wording.\nExisting state:\n%s\nRespond with a single JSON object of the form %s and nothing else.", string(b), conversationStateJSONFormat)
 
 	msgs := append(
 		[]llms.MessageContent{llms.TextParts(llms.ChatMessageTypeSystem, systemPrompt)},
 		state.Messages...,
 	)
+	// Repeat the output instruction as a final user message after the history:
+	// the history ends with an AI message, so without a grammar-enforced response
+	// format small models tend to continue the conversation (re-answering the
+	// last user question) instead of extracting the state when the instruction
+	// only appears in the system prompt.
+	msgs = append(msgs, llms.TextParts(llms.ChatMessageTypeHuman,
+		"Summarize the chat history above as a single JSON object of the form "+conversationStateJSONFormat+". Output JSON only."))
 
+	// The expected JSON shape is requested via the prompt only and parsed
+	// tolerantly by parseStateDelta: grammar-constrained response formats
+	// (json_schema/json_object) fail sampler initialization on some backends
+	// (LocalAI/llama.cpp) when the chat template's generation prompt is
+	// prefilled into the grammar.
+	// Thinking is disabled to keep the response short and reduce the chance of
+	// stray braces in reasoning text confusing the parser.
 	resp, err := c.llm.GenerateContent(ctx, msgs,
-		llms.WithJSONMode(),
 		llms.WithMetadata(map[string]any{
 			"enable_thinking": "false",
 		}))
@@ -192,21 +198,4 @@ func mergeStrings(l1, l2 []string) []string {
 		}
 	}
 	return result
-}
-
-func conversationStateJSONSchema() *openai.ResponseFormatJSONSchemaProperty {
-	jsonSchema, err := jsonschema.For[conversationStateDelta](&jsonschema.ForOptions{})
-	if err != nil {
-		panic(fmt.Errorf("generate jsonschema from struct: %w", err))
-	}
-	b, err := jsonSchema.MarshalJSON()
-	if err != nil {
-		panic(fmt.Errorf("marshal jsonschema: %w", err))
-	}
-	schema := &openai.ResponseFormatJSONSchemaProperty{}
-	err = json.Unmarshal(b, schema)
-	if err != nil {
-		panic(fmt.Errorf("unmarshal jsonschema: %w", err))
-	}
-	return schema
 }
