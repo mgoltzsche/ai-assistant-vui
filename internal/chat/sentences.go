@@ -21,59 +21,77 @@ func ChunksToSentences(chunks <-chan ResponseChunk) <-chan ResponseChunk {
 	go func() {
 		defer close(ch)
 
-		var buf bytes.Buffer
+		collector := &SentenceCollector{}
 
 		for chunk := range chunks {
-			switch chunk.Type {
-			case model.MessageTypeChunk:
-				if chunk.UserOnly {
-					ch <- chunk
-					continue
-				}
-
-				buf.WriteString(chunk.Text)
-
-				if sentences := splitIntoSentences(buf.String()); len(sentences) > 1 {
-					for _, sentence := range sentences[:len(sentences)-1] {
-						ch <- ResponseChunk{
-							Type:       model.MessageTypeChunk,
-							RequestNum: chunk.RequestNum,
-							Text:       sentence,
-						}
-					}
-
-					buf.Reset()
-
-					lastSentencePrefix := sentences[len(sentences)-1]
-					if endsWithPunctuationMark(lastSentencePrefix) {
-						ch <- ResponseChunk{
-							Type:       model.MessageTypeChunk,
-							RequestNum: chunk.RequestNum,
-							Text:       lastSentencePrefix,
-						}
-					} else {
-						buf.WriteString(lastSentencePrefix)
-					}
-				}
-			case model.MessageTypeEnd:
-				if buf.Len() > 0 {
-					ch <- ResponseChunk{
-						Type:       model.MessageTypeChunk,
-						RequestNum: chunk.RequestNum,
-						Text:       strings.TrimSuffix(buf.String(), endOfResponseToken),
-					}
-				}
-
-				buf.Reset()
-
+			if chunk.Type == model.MessageTypeChunk && chunk.UserOnly {
 				ch <- chunk
-			default:
-				slog.Warn(fmt.Sprintf("chunks to sentences: unsupported chunk type %q", chunk.Type))
+				continue
+			}
+
+			for sentence := collector.Add(chunk); sentence != ""; sentence = collector.Next() {
+				ch <- ResponseChunk{
+					Type:       model.MessageTypeChunk,
+					RequestNum: chunk.RequestNum,
+					Text:       sentence,
+				}
+			}
+
+			if chunk.Type == model.MessageTypeEnd {
+				ch <- chunk
 			}
 		}
 	}()
 
 	return ch
+}
+
+// SentenceCollector collects response chunks and emits complete sentences.
+type SentenceCollector struct {
+	buf     bytes.Buffer
+	pending []string
+}
+
+// Add adds the given chunk and returns the next complete sentence or an empty string if there is none.
+func (c *SentenceCollector) Add(chunk ResponseChunk) string {
+	switch chunk.Type {
+	case model.MessageTypeChunk:
+		c.buf.WriteString(chunk.Text)
+
+		if sentences := splitIntoSentences(c.buf.String()); len(sentences) > 1 {
+			c.pending = append(c.pending, sentences[:len(sentences)-1]...)
+			c.buf.Reset()
+
+			lastSentencePrefix := sentences[len(sentences)-1]
+			if endsWithPunctuationMark(lastSentencePrefix) {
+				c.pending = append(c.pending, lastSentencePrefix)
+			} else {
+				c.buf.WriteString(lastSentencePrefix)
+			}
+		}
+	case model.MessageTypeEnd:
+		if sentence := strings.TrimSuffix(c.buf.String(), endOfResponseToken); sentence != "" {
+			c.pending = append(c.pending, sentence)
+		}
+
+		c.buf.Reset()
+	default:
+		slog.Warn(fmt.Sprintf("chunks to sentences: unsupported chunk type %q", chunk.Type))
+	}
+
+	return c.Next()
+}
+
+// Next returns the next buffered sentence or an empty string if there is none.
+func (c *SentenceCollector) Next() string {
+	if len(c.pending) == 0 {
+		return ""
+	}
+
+	sentence := c.pending[0]
+	c.pending = c.pending[1:]
+
+	return sentence
 }
 
 func endsWithPunctuationMark(s string) bool {
@@ -89,10 +107,11 @@ func endsWithPunctuationMark(s string) bool {
 
 var endOfSentenceRegex = regexp.MustCompile(`\n\s*|(\.|\?|!)+(\s+|$)`)
 
-// SplitIntoSentences splits the given message at punctuation marks.
-// This is to make the response appear to be streamed when LocalAI doesn't return a streamed response.
+// SplitIntoSentences splits the given message at punctuation marks and line breaks.
+// Response chunks are token-sized and their boundaries don't align with sentence boundaries,
+// so a single chunk may complete multiple sentences even when the response is streamed,
+// and a sentence may span multiple chunks.
 // Processing the response sentence by sentence reduces the time to the first response and allows the user to interrupt the AI verbally between each spoken sentence.
-// See https://github.com/mudler/LocalAI/issues/1187
 func SplitIntoSentences(msg string) []string {
 	sentences := splitIntoSentences(msg)
 	result := make([]string, 0, len(sentences))

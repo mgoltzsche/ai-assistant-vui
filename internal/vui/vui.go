@@ -147,6 +147,6 @@ func assistantEvents(msgs <-chan AudioMessage) <-chan Event {
 }
 
 func readAll[T any](ch <-chan T) {
-	for _ = range ch {
+	for range ch {
 	}
 }

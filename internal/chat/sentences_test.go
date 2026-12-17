@@ -85,6 +85,82 @@ func TestSplitIntoSentences(t *testing.T) {
 	}
 }
 
+func TestSentenceCollector(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		input    []string
+		end      bool
+		expected []string
+	}{
+		{
+			name:     "incomplete sentence",
+			input:    []string{"a sentence"},
+			expected: []string{},
+		},
+		{
+			name:     "sentence in multiple chunks",
+			input:    []string{"a", " sentence", "."},
+			end:      true,
+			expected: []string{"a sentence."},
+		},
+		{
+			name:     "sentences in one chunk",
+			input:    []string{"A sentence... a question? Another sentence!"},
+			expected: []string{"A sentence... ", "a question? ", "Another sentence!"},
+		},
+		{
+			name:     "multi-line",
+			input:    []string{"  A\nsentence."},
+			expected: []string{"  A\n", "sentence."},
+		},
+		{
+			name:     "last sentence without punctuation mark is held back",
+			input:    []string{"  A sentence. a question? Another sentence"},
+			expected: []string{"  A sentence. ", "a question? "},
+		},
+		{
+			name:     "end flushes held back sentence",
+			input:    []string{"  A sentence. a question? Another sentence"},
+			end:      true,
+			expected: []string{"  A sentence. ", "a question? ", "Another sentence"},
+		},
+		{
+			name:     "end flushes buffer and trims end-of-response token",
+			input:    []string{"word</s>"},
+			end:      true,
+			expected: []string{"word"},
+		},
+		{
+			name:     "end with only end-of-response token emits nothing",
+			input:    []string{"</s>"},
+			end:      true,
+			expected: []string{},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &SentenceCollector{}
+			actual := make([]string, 0, len(tc.expected))
+
+			add := func(chunk ResponseChunk) {
+				for sentence := c.Add(chunk); sentence != ""; sentence = c.Next() {
+					actual = append(actual, sentence)
+				}
+			}
+
+			for _, input := range tc.input {
+				add(ResponseChunk{Type: model.MessageTypeChunk, RequestNum: 1, Text: input})
+			}
+
+			if tc.end {
+				add(ResponseChunk{Type: model.MessageTypeEnd, RequestNum: 1})
+			}
+
+			require.Equal(t, tc.expected, actual)
+			require.Equal(t, "", c.Next(), "no sentence left")
+		})
+	}
+}
+
 func TestChunksToSentences(t *testing.T) {
 	for _, tc := range []struct {
 		name              string

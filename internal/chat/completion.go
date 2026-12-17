@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"strings"
 	"sync"
 
 	"github.com/mgoltzsche/ai-assistant-vui/internal/model"
@@ -113,29 +112,33 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 // Responses of outdated requests are dropped by the conversation, that is responses
 // that were interrupted by a new user request are not recorded.
 type responseRecorder struct {
-	output   chan<- ResponseChunk
-	conv     *model.Conversation
-	mutex    sync.Mutex
-	response strings.Builder
+	output    chan<- ResponseChunk
+	conv      *model.Conversation
+	collector SentenceCollector
 }
 
 func (r *responseRecorder) Send(chunk ResponseChunk) {
 	switch chunk.Type {
 	case model.MessageTypeChunk:
-		if !chunk.UserOnly {
-			// User-only chunks are played to the user but they are not part of the conversation.
-			r.mutex.Lock()
-			r.response.WriteString(chunk.Text)
-			r.mutex.Unlock()
+		if chunk.UserOnly {
+			r.output <- chunk
+			return
 		}
+		fallthrough
 	case model.MessageTypeEnd:
-		r.mutex.Lock()
-		text := strings.TrimSuffix(r.response.String(), endOfResponseToken)
-		r.response.Reset()
-		r.mutex.Unlock()
-
-		r.conv.AddAIResponse(chunk.RequestNum, text)
+		// Collect chunks into sentences
+		for sentence := r.collector.Add(chunk); sentence != ""; sentence = r.collector.Next() {
+			if r.conv.AddAIResponse(chunk.RequestNum, sentence) {
+				r.output <- ResponseChunk{
+					Type:       model.MessageTypeChunk,
+					RequestNum: chunk.RequestNum,
+					Text:       sentence,
+				}
+			}
+		}
 	}
 
-	r.output <- chunk
+	if chunk.Type == model.MessageTypeEnd {
+		r.output <- chunk
+	}
 }
