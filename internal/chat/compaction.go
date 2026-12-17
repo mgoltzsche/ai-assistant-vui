@@ -83,7 +83,11 @@ func (c *ConversationCompaction) RunCompaction(ctx context.Context, conv *model.
 		state.Messages...,
 	)
 
-	resp, err := c.llm.GenerateContent(ctx, msgs, llms.WithJSONMode())
+	resp, err := c.llm.GenerateContent(ctx, msgs,
+		llms.WithJSONMode(),
+		llms.WithMetadata(map[string]any{
+			"enable_thinking": "false",
+		}))
 	if err != nil {
 		return fmt.Errorf("conversation compaction: %w", err)
 	}
