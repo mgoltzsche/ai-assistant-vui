@@ -27,7 +27,6 @@ type PubSub[E any] struct {
 	mutex         sync.RWMutex
 	subscriptions map[int64]*subscription[E]
 	seq           int64
-	stack         string
 	stopped       bool
 }
 
@@ -96,24 +95,29 @@ func (p *PubSub[E]) Publish(evt E) {
 }
 
 type subscription[E any] struct {
-	pubsub *PubSub[E]
-	id     int64
-	cancel context.CancelFunc
-	ch     chan E
-	stack  string
+	pubsub  *PubSub[E]
+	id      int64
+	cancel  context.CancelFunc
+	ch      chan E // immutable after construction, so it can be read without holding the lock
+	stack   string
+	stopped bool // guarded by pubsub.mutex
 }
 
 func (s *subscription[E]) Stop() {
 	s.pubsub.mutex.Lock()
+	if s.stopped {
+		s.pubsub.mutex.Unlock()
+		return
+	}
+	s.stopped = true
 	delete(s.pubsub.subscriptions, s.id)
-	ch := s.ch
-	s.ch = nil
 	s.pubsub.mutex.Unlock()
-	if ch != nil {
-		close(ch)
-		s.cancel()
-		for _ = range ch {
-		}
+
+	// Safe to close: Publish only sends while holding the read lock and while the
+	// subscription is registered, and acquiring the write lock above excluded it.
+	close(s.ch)
+	s.cancel()
+	for range s.ch {
 	}
 }
 
@@ -126,7 +130,7 @@ type noopSubscription[E any] string
 func (_ noopSubscription[E]) Stop() {}
 
 func (_ noopSubscription[E]) ResultChan() <-chan E {
-	ch := make(chan E, 0)
+	ch := make(chan E)
 	close(ch)
 	return ch
 }
