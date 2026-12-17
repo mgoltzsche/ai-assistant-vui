@@ -53,13 +53,13 @@ func TestChatCompletionTrimsOnContextOverflow(t *testing.T) {
 		MaxTurns: 5,
 	}
 	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
-	conv.AddUserRequest(llms.TextPart("hi"))
-	conv.AddAIResponse(1, "hello")
-	conv.AddUserRequest(llms.TextPart("again"))
-	conv.AddAIResponse(2, "bye")
+	reqNum := conv.AddUserRequest(llms.TextPart("hi"))
+	conv.AddAIResponse(reqNum, "hello")
+	reqNum = conv.AddUserRequest(llms.TextPart("again"))
+	conv.AddAIResponse(reqNum, "bye")
 	ch := make(chan ResponseChunk, 10)
 
-	err := llm.ChatCompletion(context.Background(), 2, "system prompt", nil, conv, ResponseChan(ch))
+	err := llm.ChatCompletion(context.Background(), reqNum, "system prompt", nil, conv, ResponseChan(ch))
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "context size")

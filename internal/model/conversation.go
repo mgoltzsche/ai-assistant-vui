@@ -20,6 +20,10 @@ type StructuredConversationState struct {
 }
 
 type ConversationState struct {
+	// RequestNum is the conversation's request counter at the time the state
+	// was snapshotted. SetState uses it to reject states that were taken
+	// before more recent requests, e.g. by a compaction that ran concurrently
+	// to a new user request.
 	RequestNum int64
 	Messages   []llms.MessageContent
 	StructuredConversationState
@@ -69,6 +73,7 @@ func NewConversation(reqNum int64, topicFadeDuration time.Duration, toolLimits T
 	messages := make([]llms.MessageContent, 0, 50)
 
 	return &Conversation{
+		requestCounter: reqNum,
 		state: ConversationState{
 			RequestNum: reqNum,
 			Messages:   messages,
@@ -95,15 +100,20 @@ func (c *Conversation) State() ConversationState {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 
-	return c.state
+	// Stamp the snapshot with the current request counter so that SetState
+	// can detect states that were taken before more recent requests.
+	state := c.state
+	state.RequestNum = c.requestCounter
+
+	return state
 }
 
 func (c *Conversation) SetState(state ConversationState) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 
-	if c.state.RequestNum != state.RequestNum {
-		slog.Debug("ignoring outdated conversation state")
+	if state.RequestNum != c.requestCounter {
+		slog.Debug("ignoring outdated conversation state", "stateRequestNum", state.RequestNum, "requestCounter", c.requestCounter)
 		return
 	}
 
@@ -117,6 +127,9 @@ func (c *Conversation) AddUserRequest(msgContent llms.ContentPart) int64 {
 	defer c.mutex.Unlock()
 
 	c.requestCounter++
+	// Keep the state's request number in sync with the request counter,
+	// it identifies the request the state is based on.
+	c.state.RequestNum = c.requestCounter
 
 	for _, cancel := range c.cancelFuncs {
 		cancel()

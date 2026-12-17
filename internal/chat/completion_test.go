@@ -11,17 +11,17 @@ import (
 
 func TestResponseRecorderRecordsFullResponseAtEnd(t *testing.T) {
 	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
-	conv.AddUserRequest(llms.TextPart("hello"))
+	reqNum := conv.AddUserRequest(llms.TextPart("hello"))
 	out := make(chan ResponseChunk, 10)
 	recorder := &responseRecorder{output: out, conv: conv}
 
-	recorder.Send(ResponseChunk{Type: model.MessageTypeChunk, RequestNum: 1, Text: "Hi "})
-	recorder.Send(ResponseChunk{Type: model.MessageTypeChunk, RequestNum: 1, Text: "there.</s>"})
-	recorder.Send(ResponseChunk{Type: model.MessageTypeChunk, RequestNum: 1, Text: " Let me look that up.", UserOnly: true})
+	recorder.Send(ResponseChunk{Type: model.MessageTypeChunk, RequestNum: reqNum, Text: "Hi "})
+	recorder.Send(ResponseChunk{Type: model.MessageTypeChunk, RequestNum: reqNum, Text: "there.</s>"})
+	recorder.Send(ResponseChunk{Type: model.MessageTypeChunk, RequestNum: reqNum, Text: " Let me look that up.", UserOnly: true})
 
 	assert.Len(t, conv.State().Messages, 1, "nothing should be recorded while no sentence is complete")
 
-	recorder.Send(ResponseChunk{Type: model.MessageTypeEnd, RequestNum: 1})
+	recorder.Send(ResponseChunk{Type: model.MessageTypeEnd, RequestNum: reqNum})
 
 	msgs := conv.State().Messages
 	require.Len(t, msgs, 2, "the full response should be recorded at the end of the response")
@@ -36,13 +36,13 @@ func TestResponseRecorderRecordsFullResponseAtEnd(t *testing.T) {
 
 func TestResponseRecorderDropsInterruptedResponse(t *testing.T) {
 	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
-	conv.AddUserRequest(llms.TextPart("first request"))
+	reqNum := conv.AddUserRequest(llms.TextPart("first request"))
 	out := make(chan ResponseChunk, 10)
 	recorder := &responseRecorder{output: out, conv: conv}
 
-	recorder.Send(ResponseChunk{Type: model.MessageTypeChunk, RequestNum: 1, Text: "interrupted"})
+	recorder.Send(ResponseChunk{Type: model.MessageTypeChunk, RequestNum: reqNum, Text: "interrupted"})
 	conv.AddUserRequest(llms.TextPart("second request")) // The user interrupts the response.
-	recorder.Send(ResponseChunk{Type: model.MessageTypeEnd, RequestNum: 1})
+	recorder.Send(ResponseChunk{Type: model.MessageTypeEnd, RequestNum: reqNum})
 
 	msgs := conv.State().Messages
 	require.NotEmpty(t, msgs)

@@ -40,9 +40,9 @@ func TestTruncateMiddle(t *testing.T) {
 
 func TestAddToolCallResponseTruncates(t *testing.T) {
 	conv := NewConversation(1, 0, ToolResultLimits{MaxChars: 100})
-	conv.AddUserRequest(llms.TextPart("hi"))
+	reqNum := conv.AddUserRequest(llms.TextPart("hi"))
 
-	conv.AddToolCallResponse(1, llms.ToolCall{
+	conv.AddToolCallResponse(reqNum, llms.ToolCall{
 		ID:           "call-1",
 		Type:         "function",
 		FunctionCall: &llms.FunctionCall{Name: "read_file", Arguments: "{}"},
@@ -58,14 +58,14 @@ func TestAddToolCallResponseTruncates(t *testing.T) {
 
 func TestToolResultTotalBudget(t *testing.T) {
 	conv := NewConversation(1, 0, ToolResultLimits{MaxTotalChars: 500})
-	conv.AddUserRequest(llms.TextPart("hi"))
+	reqNum := conv.AddUserRequest(llms.TextPart("hi"))
 	call := func(id string) llms.ToolCall {
 		return llms.ToolCall{ID: id, Type: "function", FunctionCall: &llms.FunctionCall{Name: "t", Arguments: "{}"}}
 	}
 
-	conv.AddToolCallResponse(1, call("call-1"), strings.Repeat("a", 300))
-	conv.AddToolCallResponse(1, call("call-2"), strings.Repeat("b", 300))
-	conv.AddToolCallResponse(1, call("call-3"), strings.Repeat("c", 300))
+	conv.AddToolCallResponse(reqNum, call("call-1"), strings.Repeat("a", 300))
+	conv.AddToolCallResponse(reqNum, call("call-2"), strings.Repeat("b", 300))
+	conv.AddToolCallResponse(reqNum, call("call-3"), strings.Repeat("c", 300))
 
 	var contents []string
 	for _, msg := range conv.State().Messages {
@@ -86,10 +86,10 @@ func TestToolResultTotalBudget(t *testing.T) {
 
 func TestTrimMessages(t *testing.T) {
 	conv := NewConversation(1, 0, ToolResultLimits{})
-	conv.AddUserRequest(llms.TextPart("hi"))
-	conv.AddAIResponse(1, "hello")
-	conv.AddUserRequest(llms.TextPart("again"))
-	conv.AddAIResponse(2, "bye")
+	reqNum := conv.AddUserRequest(llms.TextPart("hi"))
+	conv.AddAIResponse(reqNum, "hello")
+	reqNum = conv.AddUserRequest(llms.TextPart("again"))
+	conv.AddAIResponse(reqNum, "bye")
 
 	assert.False(t, conv.TrimMessages(4))
 	require.True(t, conv.TrimMessages(2))
@@ -101,13 +101,13 @@ func TestTrimMessages(t *testing.T) {
 
 func TestTrimMessagesDropsOrphanedToolResponses(t *testing.T) {
 	conv := NewConversation(1, 0, ToolResultLimits{})
-	conv.AddUserRequest(llms.TextPart("hi"))
-	conv.AddToolCallResponse(1, llms.ToolCall{
+	reqNum := conv.AddUserRequest(llms.TextPart("hi"))
+	conv.AddToolCallResponse(reqNum, llms.ToolCall{
 		ID:           "call-1",
 		Type:         "function",
 		FunctionCall: &llms.FunctionCall{Name: "t", Arguments: "{}"},
 	}, "result")
-	conv.AddAIResponse(1, "done")
+	conv.AddAIResponse(reqNum, "done")
 
 	require.True(t, conv.TrimMessages(2)) // would keep [tool-response, ai]
 	msgs := conv.State().Messages
@@ -140,4 +140,53 @@ func TestConversationMessagesPrunesFadedTopics(t *testing.T) {
 	state := conv.State()
 	require.Len(t, state.Topics.Topics(), 1)
 	assert.Equal(t, "fresh-topic", state.Topics.Topics()[0].Text)
+}
+
+func TestStateStampsRequestNum(t *testing.T) {
+	conv := NewConversation(1, 0, ToolResultLimits{})
+	assert.Equal(t, int64(1), conv.State().RequestNum)
+
+	reqNum := conv.AddUserRequest(llms.TextPart("hi"))
+	conv.AddAIResponse(reqNum, "hello")
+
+	state := conv.State()
+	assert.Equal(t, conv.RequestCounter(), state.RequestNum,
+		"the snapshot must be stamped with the current request counter")
+}
+
+func TestSetStateRejectsStaleState(t *testing.T) {
+	conv := NewConversation(1, 0, ToolResultLimits{})
+	reqNum := conv.AddUserRequest(llms.TextPart("hi"))
+	conv.AddAIResponse(reqNum, "hello")
+
+	// Simulate a compaction that snapshots the state, then a new user request
+	// arriving while the compaction LLM call is still running.
+	snapshot := conv.State()
+	conv.AddUserRequest(llms.TextPart("next question"))
+
+	// The compaction finishes and tries to commit its (now stale) snapshot,
+	// trimmed down to the last message.
+	snapshot.Messages = snapshot.Messages[len(snapshot.Messages)-1:]
+	conv.SetState(snapshot)
+
+	msgs := conv.State().Messages
+	require.Len(t, msgs, 3, "a stale state must not overwrite messages added after the snapshot")
+	assert.Equal(t, llms.ChatMessageTypeHuman, msgs[2].Role)
+	assert.Equal(t, "next question", formatMessageParts(msgs[2].Parts))
+}
+
+func TestSetStateAcceptsCurrentState(t *testing.T) {
+	conv := NewConversation(1, 0, ToolResultLimits{})
+	reqNum := conv.AddUserRequest(llms.TextPart("hi"))
+	conv.AddAIResponse(reqNum, "hello")
+
+	state := conv.State()
+	// Simulate compaction keeping only the last message.
+	state.Messages = state.Messages[len(state.Messages)-1:]
+
+	conv.SetState(state)
+
+	msgs := conv.State().Messages
+	require.Len(t, msgs, 1, "an up-to-date state must be committed")
+	assert.Equal(t, llms.ChatMessageTypeAI, msgs[0].Role)
 }
