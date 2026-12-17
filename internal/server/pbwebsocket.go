@@ -80,38 +80,29 @@ func streamAgentEvents(ctx context.Context, c channel.Subscriber, ws *websocket.
 	s := c.Subscribe(ctx)
 	defer s.Stop()
 
-	ch := s.ResultChan()
+	for msg := range s.ResultChan() {
+		pbMsg := chat.Message{}
+		switch msg.Role {
+		case model.RoleUser:
+			pbMsg.SetRole(chat.Role_USER)
+		case model.RoleAssistant:
+			pbMsg.SetRole(chat.Role_ASSISTANT)
+		}
+		if msg.Text != "" {
+			pbMsg.SetTextMessage(msg.Text)
+		}
+		if len(msg.WaveData) > 0 {
+			pbMsg.SetAudioMessage(msg.WaveData)
+		}
 
-	for {
-		select {
-		case msg, ok := <-ch:
-			if !ok {
-				break
-			}
+		b, err := proto.Marshal(&pbMsg)
+		if err != nil {
+			return err
+		}
 
-			pbMsg := chat.Message{}
-			switch msg.Role {
-			case model.RoleUser:
-				pbMsg.SetRole(chat.Role_USER)
-			case model.RoleAssistant:
-				pbMsg.SetRole(chat.Role_ASSISTANT)
-			}
-			if msg.Text != "" {
-				pbMsg.SetTextMessage(msg.Text)
-			}
-			if len(msg.WaveData) > 0 {
-				pbMsg.SetAudioMessage(msg.WaveData)
-			}
-
-			b, err := proto.Marshal(&pbMsg)
-			if err != nil {
-				return err
-			}
-
-			err = ws.Write(ctx, websocket.MessageBinary, b)
-			if err != nil {
-				return err
-			}
+		err = ws.Write(ctx, websocket.MessageBinary, b)
+		if err != nil {
+			return err
 		}
 	}
 
