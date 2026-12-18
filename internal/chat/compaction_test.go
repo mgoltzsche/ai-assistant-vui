@@ -1,12 +1,15 @@
 package chat
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/mgoltzsche/ai-assistant-vui/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tmc/langchaingo/llms"
 )
 
 func TestMergeState(t *testing.T) {
@@ -110,4 +113,75 @@ func TestParseStateDelta(t *testing.T) {
 			require.Equal(t, tt.expected, delta)
 		})
 	}
+}
+
+// fakeCompactionLLM returns the configured responses in order, repeating the
+// last one when they are exhausted.
+type fakeCompactionLLM struct {
+	responses []string
+	calls     int
+}
+
+func (f *fakeCompactionLLM) GenerateContent(context.Context, []llms.MessageContent, ...llms.CallOption) (*llms.ContentResponse, error) {
+	i := f.calls
+	if i >= len(f.responses) {
+		i = len(f.responses) - 1
+	}
+	f.calls++
+	return &llms.ContentResponse{Choices: []*llms.ContentChoice{{Content: f.responses[i]}}}, nil
+}
+
+func (f *fakeCompactionLLM) Call(context.Context, string, ...llms.CallOption) (string, error) {
+	return "", errors.New("not implemented")
+}
+
+func newCompactionTestConversation() *model.Conversation {
+	conv := model.NewConversation(0, 0, model.ToolResultLimits{})
+	reqNum := conv.AddUserRequest(llms.TextContent{Text: "What is the capital of Germany?"})
+	conv.AddAIResponse(reqNum, "The capital of Germany is Berlin.")
+	reqNum = conv.AddUserRequest(llms.TextContent{Text: "Tell me more about it."})
+	conv.AddAIResponse(reqNum, "Berlin is the capital and largest city of Germany.")
+	return conv
+}
+
+func TestRunCompactionRetries(t *testing.T) {
+	noWarmup := func(context.Context, *model.Conversation) error { return nil }
+
+	t.Run("retries until the LLM returns parsable JSON", func(t *testing.T) {
+		llm := &fakeCompactionLLM{responses: []string{
+			"The capital of Germany is Berlin.", // continues the conversation instead of extracting state
+			`{"topics": ["Germany"], "facts": ["user lives in Berlin"]}`,
+		}}
+		c := &ConversationCompaction{Retries: 2, llm: llm}
+		conv := newCompactionTestConversation()
+
+		err := c.RunCompaction(context.Background(), conv, noWarmup)
+
+		require.NoError(t, err)
+		assert.Equal(t, 2, llm.calls)
+		assert.Equal(t, []string{"user lives in Berlin"}, conv.State().Facts)
+	})
+
+	t.Run("gives up after the configured number of retries", func(t *testing.T) {
+		llm := &fakeCompactionLLM{responses: []string{"no JSON here"}}
+		c := &ConversationCompaction{Retries: 1, llm: llm}
+		conv := newCompactionTestConversation()
+
+		err := c.RunCompaction(context.Background(), conv, noWarmup)
+
+		require.ErrorContains(t, err, "failed after 1 retries")
+		require.ErrorContains(t, err, "no conversation state JSON object found")
+		assert.Equal(t, 2, llm.calls, "expected initial attempt plus one retry")
+	})
+
+	t.Run("retries disabled", func(t *testing.T) {
+		llm := &fakeCompactionLLM{responses: []string{"no JSON here"}}
+		c := &ConversationCompaction{Retries: 0, llm: llm}
+		conv := newCompactionTestConversation()
+
+		err := c.RunCompaction(context.Background(), conv, noWarmup)
+
+		require.ErrorContains(t, err, "failed after 0 retries")
+		assert.Equal(t, 1, llm.calls)
+	})
 }

@@ -17,6 +17,7 @@ const (
 	DefaultMaxToolResultChars       = 2000
 	DefaultMaxToolResultsTotalChars = 6000
 	DefaultMaxCompletionTokens      = 512
+	DefaultCompactionRetries        = 3
 )
 
 // Duration is a time.Duration that can be parsed from a string such as "30m" as well as from a number of nanoseconds.
@@ -63,6 +64,7 @@ type Configuration struct {
 	MaxToolResultChars       int                  `json:"maxToolResultChars,omitempty"`       // Defaults to DefaultMaxToolResultChars when unset, 0 disables truncation.
 	MaxToolResultsTotalChars int                  `json:"maxToolResultsTotalChars,omitempty"` // Defaults to DefaultMaxToolResultsTotalChars when unset, 0 disables the aggregate budget.
 	MaxCompletionTokens      int                  `json:"maxCompletionTokens,omitempty"`      // Defaults to DefaultMaxCompletionTokens when unset, 0 leaves the completion length uncapped.
+	CompactionRetries        int                  `json:"compactionRetries,omitempty"`        // Number of retries after a failed conversation compaction request. Defaults to DefaultCompactionRetries when unset, 0 disables retries.
 	MCPServers               map[string]MCPServer `json:"mcpServers,omitempty"`
 	Agents                   []AgentDefinition    `json:"agents,omitempty"`
 	AgentDefinition

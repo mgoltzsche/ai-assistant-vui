@@ -86,6 +86,7 @@ func AudioPipeline(ctx context.Context, cfg config.Configuration, mcpServers mcp
 		LLM: llm,
 		Compaction: &chat.ConversationCompaction{
 			LLMConfig: llmConfig,
+			Retries:   cfg.CompactionRetries,
 		},
 		Tools:        tools,
 		SystemPrompt: systemPrompt,

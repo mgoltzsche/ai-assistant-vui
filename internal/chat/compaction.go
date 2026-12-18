@@ -29,6 +29,11 @@ const conversationStateJSONFormat = `{"topics": ["topic1", "topic2"], "facts": [
 type ConversationCompaction struct {
 	LLMConfig
 
+	// Retries is the maximum number of retries after a failed compaction
+	// request (request errors as well as unparsable responses).
+	// Negative values are treated as 0.
+	Retries int
+
 	// Now returns the current time. Defaults to time.Now, override in tests.
 	Now func() time.Time
 
@@ -83,33 +88,20 @@ func (c *ConversationCompaction) RunCompaction(ctx context.Context, conv *model.
 	msgs = append(msgs, llms.TextParts(llms.ChatMessageTypeHuman,
 		"Summarize the chat history above as a single JSON object of the form "+conversationStateJSONFormat+". Output JSON only."))
 
-	// The expected JSON shape is requested via the prompt only and parsed
-	// tolerantly by parseStateDelta: grammar-constrained response formats
-	// (json_schema/json_object) fail sampler initialization on some backends
-	// (LocalAI/llama.cpp) when the chat template's generation prompt is
-	// prefilled into the grammar.
-	// Thinking is disabled to keep the response short and reduce the chance of
-	// stray braces in reasoning text confusing the parser.
-	resp, err := c.llm.GenerateContent(ctx, msgs,
-		llms.WithMetadata(map[string]any{
-			"enable_thinking": "false",
-		}))
-	if err != nil {
-		return fmt.Errorf("conversation compaction: %w", err)
+	retries := c.Retries
+	if retries < 0 {
+		retries = 0
 	}
-
-	if len(resp.Choices) == 0 {
-		return errors.New("llm did not return any response")
-	}
-
-	if strings.TrimSpace(resp.Choices[0].Content) == "" {
-		return errors.New("llm returned empty response")
-	}
-
-	newStateDelta, err := parseStateDelta(resp.Choices[0].Content)
-	if err != nil {
-		slog.Debug("unexpected conversation compaction request response", "response", resp.Choices[0].Content)
-		return fmt.Errorf("parse llm response into conversation state: %w", err)
+	var newStateDelta conversationStateDelta
+	for attempt := 1; ; attempt++ {
+		newStateDelta, err = c.requestStateDelta(ctx, msgs)
+		if err == nil {
+			break
+		}
+		if ctx.Err() != nil || attempt > retries {
+			return fmt.Errorf("conversation compaction failed after %d retries: %w", attempt-1, err)
+		}
+		slog.Warn("conversation compaction request failed, retrying", "attempt", attempt, "retries", retries, "error", err)
 	}
 
 	now := time.Now()
@@ -141,6 +133,39 @@ func (c *ConversationCompaction) RunCompaction(ctx context.Context, conv *model.
 	conv.SetState(state)
 
 	return nil
+}
+
+// requestStateDelta requests the conversation state delta from the LLM once.
+// The expected JSON shape is requested via the prompt only and parsed
+// tolerantly by parseStateDelta: grammar-constrained response formats
+// (json_schema/json_object) fail sampler initialization on some backends
+// (LocalAI/llama.cpp) when the chat template's generation prompt is
+// prefilled into the grammar.
+// Thinking is disabled to keep the response short and reduce the chance of
+// stray braces in reasoning text confusing the parser.
+func (c *ConversationCompaction) requestStateDelta(ctx context.Context, msgs []llms.MessageContent) (conversationStateDelta, error) {
+	resp, err := c.llm.GenerateContent(ctx, msgs,
+		llms.WithMetadata(map[string]any{
+			"enable_thinking": "false",
+		}))
+	if err != nil {
+		return conversationStateDelta{}, fmt.Errorf("conversation compaction: %w", err)
+	}
+
+	if len(resp.Choices) == 0 {
+		return conversationStateDelta{}, errors.New("llm did not return any response")
+	}
+
+	if strings.TrimSpace(resp.Choices[0].Content) == "" {
+		return conversationStateDelta{}, errors.New("llm returned empty response")
+	}
+
+	delta, err := parseStateDelta(resp.Choices[0].Content)
+	if err != nil {
+		slog.Debug("unexpected conversation compaction request response", "response", resp.Choices[0].Content)
+		return conversationStateDelta{}, fmt.Errorf("parse llm response into conversation state: %w", err)
+	}
+	return delta, nil
 }
 
 // parseStateDelta extracts the conversation state from the LLM response.

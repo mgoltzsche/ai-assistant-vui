@@ -43,6 +43,7 @@ func FromFile(path string) (Configuration, error) {
 		"maxToolResultChars":       func() { cfg.MaxToolResultChars = DefaultMaxToolResultChars },
 		"maxToolResultsTotalChars": func() { cfg.MaxToolResultsTotalChars = DefaultMaxToolResultsTotalChars },
 		"maxCompletionTokens":      func() { cfg.MaxCompletionTokens = DefaultMaxCompletionTokens },
+		"compactionRetries":        func() { cfg.CompactionRetries = DefaultCompactionRetries },
 	}
 	for key, applyDefault := range defaults {
 		if _, ok := m[key]; !ok {

@@ -60,6 +60,7 @@ func TestFromFileSizeLimitDefaults(t *testing.T) {
 		assert.Equal(t, DefaultMaxToolResultChars, cfg.MaxToolResultChars)
 		assert.Equal(t, DefaultMaxToolResultsTotalChars, cfg.MaxToolResultsTotalChars)
 		assert.Equal(t, DefaultMaxCompletionTokens, cfg.MaxCompletionTokens)
+		assert.Equal(t, DefaultCompactionRetries, cfg.CompactionRetries)
 	})
 
 	t.Run("explicit values and disabling", func(t *testing.T) {
