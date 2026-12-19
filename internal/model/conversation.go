@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/tmc/langchaingo/llms"
 	"gopkg.in/yaml.v3"
@@ -312,8 +314,11 @@ func (c *Conversation) addMessage(requestNum int64, msg llms.MessageContent) boo
 	messages := c.state.Messages
 
 	if len(messages) > 0 && messages[len(messages)-1].Role == msg.Role {
-		// TODO: add whitespace
-		messages[len(messages)-1].Parts = append(messages[len(messages)-1].Parts, msg.Parts...)
+		last := &messages[len(messages)-1]
+		if needsWhitespaceSeparator(last.Parts, msg.Parts) {
+			last.Parts = append(last.Parts, llms.TextPart(" "))
+		}
+		last.Parts = append(last.Parts, msg.Parts...)
 	} else {
 		messages = append(messages, msg)
 	}
@@ -321,6 +326,26 @@ func (c *Conversation) addMessage(requestNum int64, msg llms.MessageContent) boo
 	c.state.Messages = messages
 
 	return true
+}
+
+// needsWhitespaceSeparator reports whether appending the added parts after the
+// existing ones would run two text parts together, e.g. when two consecutive
+// user requests are merged into a single human message.
+func needsWhitespaceSeparator(existing, added []llms.ContentPart) bool {
+	if len(existing) == 0 || len(added) == 0 {
+		return false
+	}
+	last, ok := existing[len(existing)-1].(llms.TextContent)
+	if !ok {
+		return false
+	}
+	first, ok := added[0].(llms.TextContent)
+	if !ok {
+		return false
+	}
+	lastRune, _ := utf8.DecodeLastRuneInString(last.Text)
+	firstRune, _ := utf8.DecodeRuneInString(first.Text)
+	return !unicode.IsSpace(lastRune) && !unicode.IsSpace(firstRune)
 }
 
 func toolCallID(msg llms.MessageContent) string {

@@ -115,6 +115,28 @@ func TestTrimMessagesDropsOrphanedToolResponses(t *testing.T) {
 	assert.Equal(t, llms.ChatMessageTypeAI, msgs[0].Role)
 }
 
+func TestAddMessageSameRoleJoinsWithSeparator(t *testing.T) {
+	// Two consecutive human requests, e.g. when the AI response was lost:
+	// they merge into one message, the parts must not run together.
+	conv := NewConversation(1, 0, ToolResultLimits{})
+	conv.AddUserRequest(llms.TextPart("first question"))
+	conv.AddUserRequest(llms.TextPart("second question"))
+
+	msgs := conv.State().Messages
+	require.Len(t, msgs, 1)
+	assert.Equal(t, "first question second question", formatMessageParts(msgs[0].Parts))
+
+	// No extra whitespace when the parts are already separated.
+	conv = NewConversation(1, 0, ToolResultLimits{})
+	reqNum := conv.AddUserRequest(llms.TextPart("hi"))
+	conv.AddAIResponse(reqNum, "hello")
+	conv.AddAIResponse(reqNum, " later")
+
+	msgs = conv.State().Messages
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "hello later", formatMessageParts(msgs[1].Parts))
+}
+
 func TestConversationMessagesPrunesFadedTopics(t *testing.T) {
 	now := time.Now()
 	topics := NewFadingTopics(time.Hour)
