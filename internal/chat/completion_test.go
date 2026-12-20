@@ -118,22 +118,25 @@ func sseChatCompletionResponse(content string) *http.Response {
 }
 
 // drainResponses reads the response stream until it is closed, failing instead of hanging on that never happens.
-func drainResponses(t *testing.T, ch <-chan ResponseChunk) {
+// It returns all chunks read from the stream.
+func drainResponses(t *testing.T, ch <-chan ResponseChunk) []ResponseChunk {
 	t.Helper()
 	timeout := time.After(15 * time.Second)
+	chunks := make([]ResponseChunk, 0, 8)
 	for {
 		select {
-		case _, ok := <-ch:
+		case chunk, ok := <-ch:
 			if !ok {
-				return
+				return chunks
 			}
+			chunks = append(chunks, chunk)
 		case <-timeout:
 			t.Fatal("timed out waiting for the response stream to close")
 		}
 	}
 }
 
-func TestIntroIsNotRecordedAsUserRequest(t *testing.T) {
+func TestIntroIsNotRecorded(t *testing.T) {
 	captured := &capturedChatRequests{}
 	llm := LLM{
 		LLMConfig: LLMConfig{
@@ -161,7 +164,7 @@ func TestIntroIsNotRecordedAsUserRequest(t *testing.T) {
 	}
 	responses, err := completer.Run(context.Background(), requests, conv)
 	require.NoError(t, err)
-	drainResponses(t, responses)
+	chunks := drainResponses(t, responses)
 
 	// The LLM request contains the intro instruction as well as the "Hi" user
 	// message (LocalAI 4 requires a user message)...
@@ -172,10 +175,19 @@ func TestIntroIsNotRecordedAsUserRequest(t *testing.T) {
 	assert.Equal(t, "user", msgs[1].Role)
 	assert.Equal(t, "Hi", msgs[1].Content)
 
-	// ...but the "Hi" message must not become part of the conversation history.
+	// ...but neither the "Hi" message nor the greeting may become part of the
+	// conversation history.
 	history := conv.State().Messages
-	require.Len(t, history, 1, "the intro must not leave a user message in the conversation")
-	assert.Equal(t, "ai: Hello, how can I help you?", model.FormatMessage(history[0]))
+	assert.Empty(t, history, "the intro must not leave any message in the conversation")
+
+	// The greeting is still streamed to the user.
+	var streamed strings.Builder
+	for _, chunk := range chunks {
+		if chunk.Type == model.MessageTypeChunk {
+			streamed.WriteString(chunk.Text)
+		}
+	}
+	assert.Equal(t, "Hello, how can I help you?", streamed.String())
 }
 
 func TestInterruptedIntroDoesNotMergeIntoFirstUserRequest(t *testing.T) {

@@ -42,14 +42,15 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 
 				// The intro runs concurrently to the first real user request, so it uses
 				// its own recorder to keep its sentence collection separate.
-				introRecorder := &responseRecorder{output: ch, conv: conv}
+				// The greeting is streamed to the user but not recorded in the conversation.
+				introRecorder := &responseRecorder{output: ch, conv: conv, noRecord: true}
 
 				introPrompt := fmt.Sprintf("%s\n%s", c.SystemPrompt, c.IntroPrompt)
 				// The intro is not a real user request: the "Hi" message is only added to the
-				// LLM request (LocalAI 4 requires a user message) but it must not become part
-				// of the conversation history. Otherwise the first real user request would merge
-				// into "Hi" whenever the intro response is dropped, e.g. because the user
-				// interrupted the greeting before it was recorded.
+				// LLM request (LocalAI 4 requires a user message) but neither it nor the
+				// greeting may become part of the conversation history. Otherwise the first
+				// real user request would merge into "Hi" whenever the intro response is
+				// dropped, e.g. because the user interrupted the greeting before it was recorded.
 				introReqNum := conv.RequestCounter()
 				introMsg := llms.TextParts(llms.ChatMessageTypeHuman, "Hi")
 
@@ -121,9 +122,14 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 //
 // Responses of outdated requests are dropped by the conversation, that is responses
 // that were interrupted by a new user request are not recorded.
+//
+// When noRecord is set the response is streamed to the output without being
+// recorded in the conversation, e.g. for the intro greeting, which is not a
+// regular conversation turn.
 type responseRecorder struct {
 	output    chan<- ResponseChunk
 	conv      *model.Conversation
+	noRecord  bool
 	collector SentenceCollector
 }
 
@@ -138,7 +144,7 @@ func (r *responseRecorder) Send(chunk ResponseChunk) {
 	case model.MessageTypeEnd:
 		// Collect chunks into sentences
 		for sentence := r.collector.Add(chunk); sentence != ""; sentence = r.collector.Next() {
-			if r.conv.AddAIResponse(chunk.RequestNum, sentence) {
+			if r.recordSentence(chunk.RequestNum, sentence) {
 				r.output <- ResponseChunk{
 					Type:       model.MessageTypeChunk,
 					RequestNum: chunk.RequestNum,
@@ -151,4 +157,15 @@ func (r *responseRecorder) Send(chunk ResponseChunk) {
 	if chunk.Type == model.MessageTypeEnd {
 		r.output <- chunk
 	}
+}
+
+// recordSentence records the sentence in the conversation and reports whether it
+// should be forwarded to the output. Responses of outdated requests are dropped.
+// If noRecord is set the sentence is not recorded but still forwarded as long as
+// its request is not outdated.
+func (r *responseRecorder) recordSentence(requestNum int64, sentence string) bool {
+	if r.noRecord {
+		return r.conv.RequestCounter() <= requestNum
+	}
+	return r.conv.AddAIResponse(requestNum, sentence)
 }
