@@ -1,9 +1,17 @@
 package chat
 
 import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/mgoltzsche/ai-assistant-vui/internal/model"
+	"github.com/mgoltzsche/ai-assistant-vui/internal/tools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tmc/langchaingo/llms"
@@ -62,4 +70,162 @@ func drainChunks(ch <-chan ResponseChunk) []ResponseChunk {
 			return chunks
 		}
 	}
+}
+
+// capturedChatRequests records the chat completion request bodies sent to the LLM.
+type capturedChatRequests struct {
+	mutex  sync.Mutex
+	bodies []string
+}
+
+func (c *capturedChatRequests) add(body string) int {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	c.bodies = append(c.bodies, body)
+	return len(c.bodies)
+}
+
+// messages returns the role and content of the messages of the nth captured request.
+func (c *capturedChatRequests) messages(t *testing.T, n int) []struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+} {
+	t.Helper()
+
+	c.mutex.Lock()
+	require.Greater(t, len(c.bodies), n)
+	body := c.bodies[n]
+	c.mutex.Unlock()
+
+	var req struct {
+		Messages []struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		} `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &req))
+	return req.Messages
+}
+
+// sseChatCompletionResponse builds an OpenAI-compatible streaming response with the given content.
+func sseChatCompletionResponse(content string) *http.Response {
+	chunk := `{"choices":[{"delta":{"content":"` + content + `"}}]}`
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+		Body:       io.NopCloser(strings.NewReader("data: " + chunk + "\n\ndata: [DONE]\n\n")),
+	}
+}
+
+// drainResponses reads the response stream until it is closed, failing instead of hanging on that never happens.
+func drainResponses(t *testing.T, ch <-chan ResponseChunk) {
+	t.Helper()
+	timeout := time.After(15 * time.Second)
+	for {
+		select {
+		case _, ok := <-ch:
+			if !ok {
+				return
+			}
+		case <-timeout:
+			t.Fatal("timed out waiting for the response stream to close")
+		}
+	}
+}
+
+func TestIntroIsNotRecordedAsUserRequest(t *testing.T) {
+	captured := &capturedChatRequests{}
+	llm := LLM{
+		LLMConfig: LLMConfig{
+			ServerURL: "http://localhost:1",
+			APIKey:    "test",
+			HTTPClient: doerFunc(func(req *http.Request) (*http.Response, error) {
+				b, err := io.ReadAll(req.Body)
+				if err != nil {
+					return nil, err
+				}
+				captured.add(string(b))
+
+				return sseChatCompletionResponse("Hello, how can I help you?"), nil
+			}),
+		},
+	}
+	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
+	requests := make(chan ChatCompletionRequest)
+	close(requests)
+
+	completer := &Completer{
+		LLM:          llm,
+		SystemPrompt: "You are a helpful assistant.",
+		IntroPrompt:  "Greet the user.",
+	}
+	responses, err := completer.Run(context.Background(), requests, conv)
+	require.NoError(t, err)
+	drainResponses(t, responses)
+
+	// The LLM request contains the intro instruction as well as the "Hi" user
+	// message (LocalAI 4 requires a user message)...
+	msgs := captured.messages(t, 0)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "system", msgs[0].Role)
+	assert.Contains(t, msgs[0].Content, "Greet the user.")
+	assert.Equal(t, "user", msgs[1].Role)
+	assert.Equal(t, "Hi", msgs[1].Content)
+
+	// ...but the "Hi" message must not become part of the conversation history.
+	history := conv.State().Messages
+	require.Len(t, history, 1, "the intro must not leave a user message in the conversation")
+	assert.Equal(t, "ai: Hello, how can I help you?", model.FormatMessage(history[0]))
+}
+
+func TestInterruptedIntroDoesNotMergeIntoFirstUserRequest(t *testing.T) {
+	captured := &capturedChatRequests{}
+	requests := make(chan ChatCompletionRequest, 1)
+	var conv *model.Conversation
+	llmConfig := LLMConfig{
+		ServerURL: "http://localhost:1",
+		APIKey:    "test",
+		HTTPClient: doerFunc(func(req *http.Request) (*http.Response, error) {
+			b, err := io.ReadAll(req.Body)
+			if err != nil {
+				return nil, err
+			}
+
+			if captured.add(string(b)) == 1 {
+				// The user interrupts the greeting before it was recorded,
+				// causing the intro response to be dropped as outdated.
+				reqNum := conv.AddUserRequest(llms.TextPart("What is the weather?"))
+				requests <- ChatCompletionRequest{RequestNum: reqNum}
+				close(requests)
+
+				return sseChatCompletionResponse("Hello, how can I help you?"), nil
+			}
+
+			return sseChatCompletionResponse("It is sunny today."), nil
+		}),
+	}
+	conv = model.NewConversation(1, 0, model.ToolResultLimits{})
+
+	completer := &Completer{
+		LLM:          LLM{LLMConfig: llmConfig},
+		Compaction:   &ConversationCompaction{LLMConfig: llmConfig},
+		SystemPrompt: "You are a helpful assistant.",
+		IntroPrompt:  "Greet the user.",
+		Tools:        tools.Noop(),
+	}
+	responses, err := completer.Run(context.Background(), requests, conv)
+	require.NoError(t, err)
+	drainResponses(t, responses)
+
+	// The first real request must not merge into the intro's "Hi" message.
+	msgs := captured.messages(t, 1)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "user", msgs[1].Role)
+	assert.Equal(t, "What is the weather?", msgs[1].Content,
+		"the first user request must be sent as a separate message")
+
+	history := conv.State().Messages
+	require.Len(t, history, 2, "the dropped intro must not leave a user message in the conversation")
+	assert.Equal(t, "human: What is the weather?", model.FormatMessage(history[0]))
+	assert.Equal(t, "ai: It is sunny today.", model.FormatMessage(history[1]))
 }

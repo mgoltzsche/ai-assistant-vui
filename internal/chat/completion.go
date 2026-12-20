@@ -40,15 +40,25 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 			go func() {
 				defer wg.Done()
 
-				introPrompt := fmt.Sprintf("%s\n%s", c.SystemPrompt, c.IntroPrompt)
-				introReqNum := conv.AddUserRequest(llms.TextPart("Hi")) // LocalAI 4 requires user message
+				// The intro runs concurrently to the first real user request, so it uses
+				// its own recorder to keep its sentence collection separate.
+				introRecorder := &responseRecorder{output: ch, conv: conv}
 
-				err := c.LLM.ChatCompletion(ctx, introReqNum, introPrompt, nil, conv, recorder)
+				introPrompt := fmt.Sprintf("%s\n%s", c.SystemPrompt, c.IntroPrompt)
+				// The intro is not a real user request: the "Hi" message is only added to the
+				// LLM request (LocalAI 4 requires a user message) but it must not become part
+				// of the conversation history. Otherwise the first real user request would merge
+				// into "Hi" whenever the intro response is dropped, e.g. because the user
+				// interrupted the greeting before it was recorded.
+				introReqNum := conv.RequestCounter()
+				introMsg := llms.TextParts(llms.ChatMessageTypeHuman, "Hi")
+
+				err := c.LLM.ChatCompletion(ctx, introReqNum, introPrompt, nil, conv, introRecorder, introMsg)
 				if err != nil {
 					slog.Error("failed to generate greeting", "err", err)
 				}
 
-				recorder.Send(ResponseChunk{
+				introRecorder.Send(ResponseChunk{
 					Type:       model.MessageTypeEnd,
 					RequestNum: introReqNum,
 				})

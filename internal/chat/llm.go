@@ -61,7 +61,11 @@ type HTTPDoer interface {
 	Do(*http.Request) (*http.Response, error)
 }
 
-func (c *LLM) ChatCompletion(ctx context.Context, reqNum int64, systemPrompt string, fn []tools.Tool, conv *model.Conversation, ch ResponseSink) error {
+// ChatCompletion runs the chat completion for the given conversation until the response is complete.
+// The transient messages are appended to the message history of each LLM request without being
+// recorded in the conversation, e.g. to satisfy APIs that require a user message
+// (LocalAI 4) without polluting the conversation history.
+func (c *LLM) ChatCompletion(ctx context.Context, reqNum int64, systemPrompt string, fn []tools.Tool, conv *model.Conversation, ch ResponseSink, transientMessages ...llms.MessageContent) error {
 	if c.llm == nil {
 		httpClient := c.HTTPClient
 		if httpClient != nil {
@@ -113,7 +117,7 @@ func (c *LLM) ChatCompletion(ctx context.Context, reqNum int64, systemPrompt str
 			fns = tools.NewCallLoopPreventingProvider(nil)
 		}
 
-		err := c.createChatCompletion(ctx, reqNum, systemPrompt, fns, conv, ch)
+		err := c.createChatCompletion(ctx, reqNum, systemPrompt, fns, conv, ch, transientMessages...)
 		if err == nil {
 			return nil
 		}
@@ -188,12 +192,12 @@ func (c *LLM) WarmupChatCompletion(ctx context.Context, reqNum int64, systemProm
 	return err
 }
 
-func (c *LLM) createChatCompletion(ctx context.Context, reqNum int64, systemPrompt string, fns *tools.CallLoopPreventingProvider, conv *model.Conversation, ch ResponseSink) error {
+func (c *LLM) createChatCompletion(ctx context.Context, reqNum int64, systemPrompt string, fns *tools.CallLoopPreventingProvider, conv *model.Conversation, ch ResponseSink, transientMessages ...llms.MessageContent) error {
 	if conv.RequestCounter() > reqNum {
 		return nil // skip outdated request (user requested something else)
 	}
 
-	toolCalls, err := c.generateContent(ctx, reqNum, systemPrompt, fns, conv, ch)
+	toolCalls, err := c.generateContent(ctx, reqNum, systemPrompt, fns, conv, ch, transientMessages...)
 	if err != nil {
 		return err
 	}
@@ -228,7 +232,7 @@ func (c *LLM) createChatCompletion(ctx context.Context, reqNum int64, systemProm
 	return nil
 }
 
-func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt string, fns *tools.CallLoopPreventingProvider, conv *model.Conversation, ch ResponseSink) ([]aiToolCall, error) {
+func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt string, fns *tools.CallLoopPreventingProvider, conv *model.Conversation, ch ResponseSink, transientMessages ...llms.MessageContent) ([]aiToolCall, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -245,7 +249,7 @@ func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt st
 	}
 
 	toolCalls := make([]aiToolCall, 0, 10)
-	messages := conv.Messages(systemPrompt)
+	messages := append(conv.Messages(systemPrompt), transientMessages...)
 
 	printMessages(messages)
 
