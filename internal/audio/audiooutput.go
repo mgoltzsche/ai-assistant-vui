@@ -14,7 +14,7 @@ import (
 	"github.com/mgoltzsche/ai-assistant-vui/internal/model"
 )
 
-type PlayRequest = model.AudioMessage
+type PlayRequest = model.Event
 type ResponseChunk = model.Message
 
 type Output struct {
@@ -43,7 +43,7 @@ func (o *Output) PlayAudio(ctx context.Context, input <-chan PlayRequest, conv *
 				continue
 			}
 
-			if req.UserOnly || len(req.Text) > 0 {
+			if req.UserOnly || (req.Role == model.RoleAssistant && len(req.Text) > 0) {
 				if req.UserOnly {
 					slog.Info(fmt.Sprintf("assistant: %s", req.Text))
 				}
