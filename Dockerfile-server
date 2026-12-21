@@ -1,4 +1,4 @@
-FROM golang:1.26-alpine3.23 AS server
+FROM golang:1.27-alpine3.24 AS server
 COPY go.mod go.sum /build/
 WORKDIR /build
 RUN go mod download
@@ -9,7 +9,7 @@ ENV CGO_ENABLED=0
 RUN go build -o ai-assistant-vui-server -ldflags '-s -w -extldflags "-static"' ./cmd/ai-assistant-vui-server
 
 
-FROM node:24-alpine3.23 AS ui
+FROM node:26-alpine3.24 AS ui
 COPY ui/package.json ui/package-lock.json ui/codegen.js /ui/
 WORKDIR /ui
 RUN npm install
@@ -23,7 +23,7 @@ FROM ghcr.io/mgoltzsche/tool-containers-mcp:0.7.0 AS tool-containers
 FROM mgoltzsche/podman:5.8.1-minimal AS podman
 
 
-FROM alpine:3.23
+FROM alpine:3.24
 ENV VUI_LOG_LEVEL=DEBUG
 RUN set -ex; \
 	apk add --update --no-cache docker-cli; \

@@ -24,7 +24,7 @@ RUN ./dockerfiles/scripts/install_cmake.sh
 RUN ./build.sh --allow_running_as_root --skip_submodule_sync --config Release --build_shared_lib --update --build --parallel --cmake_extra_defines ONNXRUNTIME_VERSION=$(cat ./VERSION_NUMBER)
 
 
-FROM golang:1.26-bookworm AS vui
+FROM golang:1.27-bookworm AS vui
 RUN apt-get update && apt-get upgrade -y
 RUN apt-get install -y portaudio19-dev
 COPY go.mod go.sum /build/
