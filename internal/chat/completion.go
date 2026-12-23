@@ -22,6 +22,11 @@ type Completer struct {
 	IntroPrompt  string
 	Tools        tools.ToolProvider
 	Agents       []Agent
+
+	// Status provides the per-request status snapshot that is injected into
+	// every LLM request as a synthetic get_status tool call + result and backs
+	// the get_status tool. When nil the status prefill is disabled.
+	Status StatusProvider
 }
 
 func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionRequest, conv *model.Conversation) (<-chan ResponseChunk, error) {
@@ -54,7 +59,13 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 				introReqNum := conv.RequestCounter()
 				introMsg := llms.TextParts(llms.ChatMessageTypeHuman, "Hi")
 
-				err := c.LLM.ChatCompletion(ctx, introReqNum, introPrompt, nil, conv, introRecorder, introMsg)
+				// The greeting may reference the time of day, so it gets the same
+				// status prefill as a regular request (appended after the "Hi"
+				// message). The get_status tool itself is not registered for the
+				// intro: the greeting is not expected to call tools.
+				introTransient := append([]llms.MessageContent{introMsg}, c.statusPrefill()...)
+
+				err := c.LLM.ChatCompletion(ctx, introReqNum, introPrompt, nil, conv, introRecorder, introTransient...)
 				if err != nil {
 					slog.Error("failed to generate greeting", "err", err)
 				}
@@ -82,7 +93,18 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 				toolDefs = append(toolDefs, agent.AsTool(req.RequestNum, recorder))
 			}
 
-			err = c.LLM.ChatCompletion(ctx, req.RequestNum, c.SystemPrompt, toolDefs, conv, recorder)
+			// Register the get_status tool whenever a status provider is configured,
+			// so a model that calls it anyway (a "mimic call") resolves via the real
+			// tool instead of hitting the unknown-tool error path.
+			if c.Status != nil {
+				toolDefs = append(toolDefs, &statusTool{provider: c.Status})
+			}
+
+			// Compute the status snapshot once per request so it is identical across
+			// all tool-call round-trips (reconcile turns) of this request.
+			statusPrefill := c.statusPrefill()
+
+			err = c.LLM.ChatCompletion(ctx, req.RequestNum, c.SystemPrompt, toolDefs, conv, recorder, statusPrefill...)
 			if err != nil {
 				slog.Error("chat completion failed", "err", err)
 
@@ -100,8 +122,10 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 				RequestNum: req.RequestNum,
 			})
 
+			// Warm up the cache for the compacted state with the same tool defs and
+			// status prefill as the real request, otherwise the warmup defeats its own cache.
 			err = c.Compaction.RunCompaction(ctx, conv, func(ctx context.Context, warmupConv *model.Conversation) error {
-				return c.LLM.WarmupChatCompletion(ctx, req.RequestNum, c.SystemPrompt, toolDefs, warmupConv)
+				return c.LLM.WarmupChatCompletion(ctx, req.RequestNum, c.SystemPrompt, toolDefs, warmupConv, statusPrefill...)
 			})
 			if err != nil {
 				slog.Error("conversation compaction failed", "err", err)
@@ -110,6 +134,24 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 	}()
 
 	return ch, nil
+}
+
+// statusPrefill computes the status snapshot for a single request and returns
+// the synthetic get_status tool call + result pair to inject as transient
+// messages. It returns nil when no status provider is configured or the
+// provider currently has no status to report. The snapshot is computed once so
+// it stays identical across all tool-call round-trips of a request.
+func (c *Completer) statusPrefill() []llms.MessageContent {
+	if c.Status == nil {
+		return nil
+	}
+
+	text, ok := c.Status.Status()
+	if !ok {
+		return nil
+	}
+
+	return PrefillMessages(text)
 }
 
 // responseRecorder forwards the response chunks to the output channel and records

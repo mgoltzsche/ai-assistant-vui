@@ -77,3 +77,29 @@ func TestFromFileSizeLimitDefaults(t *testing.T) {
 		assert.Equal(t, 256, cfg.MaxCompletionTokens)
 	})
 }
+
+func TestFromFileStatus(t *testing.T) {
+	t.Run("enabled by default with empty time format when status is unset", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(path, []byte("serverURL: http://localhost:8080\n"), 0600))
+
+		cfg, err := FromFile(path)
+		require.NoError(t, err)
+
+		assert.True(t, cfg.Status.Enabled)
+		assert.Equal(t, "", cfg.Status.TimeFormat)
+	})
+
+	t.Run("time format and disabling are read from the config", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(path, []byte(
+			"status:\n  enabled: false\n  timeFormat: \"15:04 on Monday, 2 January 2006\"\n",
+		), 0600))
+
+		cfg, err := FromFile(path)
+		require.NoError(t, err)
+
+		assert.False(t, cfg.Status.Enabled)
+		assert.Equal(t, "15:04 on Monday, 2 January 2006", cfg.Status.TimeFormat)
+	})
+}

@@ -65,6 +65,17 @@ func AudioPipeline(ctx context.Context, cfg config.Configuration, mcpServers mcp
 		StripResponsePrefix: fmt.Sprintf("%s:", wakewordFilter.WakeWord),
 		MaxTurns:            5,
 	}
+
+	// Build the status provider that injects fresh status (currently the current
+	// time) into every request. New statuses are added by passing more providers
+	// to chat.NewStatusProvider.
+	var statusProvider chat.StatusProvider
+	if cfg.Status.Enabled {
+		timeProvider := chat.NewTimeStatusProvider()
+		timeProvider.Format = cfg.Status.TimeFormat
+		statusProvider = chat.NewStatusProvider(timeProvider)
+	}
+
 	agents := make([]chat.Agent, len(cfg.Agents))
 	for i, a := range cfg.Agents {
 		agentTools, err := mcp.ToolProvider(mcpServers, a.Tools)
@@ -79,6 +90,7 @@ func AudioPipeline(ctx context.Context, cfg config.Configuration, mcpServers mcp
 			SystemPrompt: renderPromptTemplate(strings.Join(a.Prompt, "\n"), cfg.WakeWord),
 			LLM:          llm,
 			ToolLimits:   toolLimits,
+			Status:       statusProvider,
 		}
 	}
 
@@ -92,6 +104,7 @@ func AudioPipeline(ctx context.Context, cfg config.Configuration, mcpServers mcp
 		SystemPrompt: systemPrompt,
 		IntroPrompt:  renderPromptTemplate(cfg.IntroPrompt, cfg.WakeWord),
 		Agents:       agents,
+		Status:       statusProvider,
 	}
 	/*conversationAgent := &chat.ConversationAgent{
 		Completer: chatCompleter,

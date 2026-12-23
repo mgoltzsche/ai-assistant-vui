@@ -19,6 +19,11 @@ type Agent struct {
 	Tools        tools.ToolProvider
 	LLM          LLM
 	ToolLimits   model.ToolResultLimits
+
+	// Status provides the per-request status snapshot that is injected into the
+	// agent's LLM requests as a synthetic get_status tool call + result and
+	// backs the get_status tool. When nil the status prefill is disabled.
+	Status StatusProvider
 }
 
 func (a *Agent) Definition() llms.FunctionDefinition {
@@ -52,11 +57,24 @@ func (a *Agent) invoke(ctx context.Context, prompt string, reqNum int64, ch Resp
 		return err
 	}
 
+	// Register the get_status tool and inject the status prefill, mirroring the
+	// main completer so the agent sees fresh status without a tool round-trip.
+	if a.Status != nil {
+		tools = append(tools, &statusTool{provider: a.Status})
+	}
+
+	var transient []llms.MessageContent
+	if a.Status != nil {
+		if text, ok := a.Status.Status(); ok {
+			transient = PrefillMessages(text)
+		}
+	}
+
 	conv := model.NewConversation(reqNum-1, 0, a.ToolLimits) // Ephemeral agent conversation, topic fading is disabled.
 
 	conv.AddUserRequest(llms.TextPart(prompt))
 
-	err = a.LLM.ChatCompletion(ctx, reqNum, a.SystemPrompt, tools, conv, ch)
+	err = a.LLM.ChatCompletion(ctx, reqNum, a.SystemPrompt, tools, conv, ch, transient...)
 	if err != nil {
 		return err
 	}

@@ -13,6 +13,16 @@ ttsModel: voice-en-us-amy-low
 temperature: 0.7
 wakeWord: Computer
 
+# Injects fresh status (current time) into every request as a synthetic get_status tool call + result,
+# so the model answers time questions without a tool round-trip.
+# Set enabled: false to turn it off.
+status:
+  enabled: true
+  # Go time layout for the spoken time (see time.Format). Empty uses a speakable
+  # default ("3:04 PM on Monday, January 2, 2006" -> "7:20 PM on Sunday, December 20, 2026").
+  # Examples: "15:04 on Monday, 2 January 2006" (24h) or "3:04 PM" (time only) or "02.01.2006, 15:04 'Uhr'" (german).
+  timeFormat: "3:04 PM on Monday, January 2, 2006"
+
 introPrompt: Initially, start the conversation by asking the user how you can help them and explain that she must say '{wakeWord}' in order to address you.
 
 prompt:
@@ -20,6 +30,7 @@ prompt:
   You are a helpful assistant.
   Your name is {wakeWord}.
   You are interacting with the user via STT and TTS technology. Therefore don't respond with Markdown or emoticons.
+  The current time is provided automatically as a 'get_status' tool result before each answer. Never call 'get_status' yourself.
 
 #You must speak to the user using the 'say' function. Before and after calling any other function, call the 'say' function to tell the user what you're doing!
 #In case the user asks you to use an external tool, confirm the action by saying e.g. 'Okay.'.

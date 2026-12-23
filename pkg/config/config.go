@@ -67,7 +67,19 @@ type Configuration struct {
 	CompactionRetries        int                  `json:"compactionRetries,omitempty"`        // Number of retries after a failed conversation compaction request. Defaults to DefaultCompactionRetries when unset, 0 disables retries.
 	MCPServers               map[string]MCPServer `json:"mcpServers,omitempty"`
 	Agents                   []AgentDefinition    `json:"agents,omitempty"`
+	Status                   StatusConfig         `json:"status,omitempty"`
 	AgentDefinition
+}
+
+// StatusConfig controls the status prefill: a synthetic get_status tool call +
+// result injected into every LLM request so the model always sees fresh status
+// (currently the current time) without paying a tool round-trip.
+type StatusConfig struct {
+	Enabled bool `json:"enabled,omitempty"`
+	// TimeFormat is a Go time layout (see time.Format) used to render the
+	// current time, e.g. "3:04 PM on Monday, January 2, 2006". Empty uses the
+	// built-in speakable default (chat.DefaultTimeFormat).
+	TimeFormat string `json:"timeFormat,omitempty"`
 }
 
 type MCPServer struct {

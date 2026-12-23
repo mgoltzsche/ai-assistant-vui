@@ -61,27 +61,38 @@ type HTTPDoer interface {
 	Do(*http.Request) (*http.Response, error)
 }
 
+// ensureLLM lazily creates the underlying langchaingo client. It is shared by
+// ChatCompletion and WarmupChatCompletion so either can be the first call.
+func (c *LLM) ensureLLM() error {
+	if c.llm != nil {
+		return nil
+	}
+
+	httpClient := HTTPDoer(c.HTTPClient)
+	if httpClient != nil {
+		httpClient = &statusErrorDoer{delegate: c.HTTPClient}
+	}
+	llm, err := openai.New(
+		openai.WithHTTPClient(httpClient),
+		openai.WithBaseURL(c.ServerURL+"/v1"),
+		openai.WithToken(c.APIKey),
+		openai.WithModel(c.Model),
+	)
+	if err != nil {
+		return err
+	}
+
+	c.llm = llm
+	return nil
+}
+
 // ChatCompletion runs the chat completion for the given conversation until the response is complete.
 // The transient messages are appended to the message history of each LLM request without being
 // recorded in the conversation, e.g. to satisfy APIs that require a user message
 // (LocalAI 4) without polluting the conversation history.
 func (c *LLM) ChatCompletion(ctx context.Context, reqNum int64, systemPrompt string, fn []tools.Tool, conv *model.Conversation, ch ResponseSink, transientMessages ...llms.MessageContent) error {
-	if c.llm == nil {
-		httpClient := c.HTTPClient
-		if httpClient != nil {
-			httpClient = &statusErrorDoer{delegate: httpClient}
-		}
-		llm, err := openai.New(
-			openai.WithHTTPClient(httpClient),
-			openai.WithBaseURL(c.ServerURL+"/v1"),
-			openai.WithToken(c.APIKey),
-			openai.WithModel(c.Model),
-		)
-		if err != nil {
-			return err
-		}
-
-		c.llm = llm
+	if err := c.ensureLLM(); err != nil {
+		return err
 	}
 
 	if len(fn) > 0 {
@@ -172,7 +183,11 @@ const (
 	maxOverflowRetries  = 2 // trim-and-retry attempts on context size overflow
 )
 
-func (c *LLM) WarmupChatCompletion(ctx context.Context, reqNum int64, systemPrompt string, toolDefs []tools.Tool, conv *model.Conversation) error {
+func (c *LLM) WarmupChatCompletion(ctx context.Context, reqNum int64, systemPrompt string, toolDefs []tools.Tool, conv *model.Conversation, transientMessages ...llms.MessageContent) error {
+	if err := c.ensureLLM(); err != nil {
+		return err
+	}
+
 	// TODO: differentiate logs of warmup requests from real ones somehow.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -187,7 +202,7 @@ func (c *LLM) WarmupChatCompletion(ctx context.Context, reqNum int64, systemProm
 	}()
 
 	fns := tools.NewCallLoopPreventingProvider(toolDefs)
-	_, err := c.generateContent(ctx, reqNum, systemPrompt, fns, conv, ResponseChan(ignore))
+	_, err := c.generateContent(ctx, reqNum, systemPrompt, fns, conv, ResponseChan(ignore), transientMessages...)
 
 	return err
 }
