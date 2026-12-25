@@ -20,11 +20,16 @@ import (
 type conversationStateDelta struct {
 	Topics []string `json:"topics"`
 	Facts  []string `json:"facts"`
+	// LastMessage is a rephrased self-contained version of the last AI
+	// response. Compaction drops all messages but the last one, so the last
+	// response may need to be rephrased to carry the context of the dropped
+	// messages. Empty when the LLM did not return one.
+	LastMessage string `json:"last_message,omitempty"`
 }
 
 // conversationStateJSONFormat is the JSON shape the compaction LLM must
 // respond with. Single source of truth for the prompts below.
-const conversationStateJSONFormat = `{"topics": ["topic1", "topic2"], "facts": ["fact1", "fact2"]}`
+const conversationStateJSONFormat = `{"topics": ["topic1", "topic2"], "facts": ["fact1", "fact2"], "last_message": "rephrased last AI response"}`
 
 type ConversationCompaction struct {
 	LLMConfig
@@ -74,7 +79,7 @@ func (c *ConversationCompaction) RunCompaction(ctx context.Context, conv *model.
 		return fmt.Errorf("marshal conversation state: %w", err)
 	}
 
-	systemPrompt := fmt.Sprintf("Extract the topics and facts that are actively discussed in the chat history following these instructions.\nOnly include topics and facts which that chat history actively mentions or discusses. Never copy entries from the existing state below unless they are discussed in the chat history.\nWhen an entry refers to the same topic or fact as an existing entry reuse its exact wording.\nExisting state:\n%s\nRespond with a single JSON object of the form %s and nothing else.", string(b), conversationStateJSONFormat)
+	systemPrompt := fmt.Sprintf("Extract the topics and facts that are actively discussed in the chat history following these instructions.\nOnly include topics and facts which that chat history actively mentions or discusses. Never copy entries from the existing state below unless they are discussed in the chat history.\nWhen an entry refers to the same topic or fact as an existing entry reuse its exact wording.\nThe chat history will be replaced by the extracted state, keeping only the last AI response. Therefore also return the field \"last_message\" with a rephrased version of the last AI response: keep its meaning, language and tone but add all information from the chat history that is needed to understand it without the earlier messages, e.g. what words like \"it\" or \"that\" refer to. Return the original response unchanged if it is already self-contained. Keep it brief.\nExisting state:\n%s\nRespond with a single JSON object of the form %s and nothing else.", string(b), conversationStateJSONFormat)
 
 	msgs := append(
 		[]llms.MessageContent{llms.TextParts(llms.ChatMessageTypeSystem, systemPrompt)},
@@ -121,6 +126,9 @@ func (c *ConversationCompaction) RunCompaction(ctx context.Context, conv *model.
 		offset -= 1
 	}
 	state.Messages = state.Messages[offset:]
+	// The dropped messages are gone, so replace the retained AI message with the
+	// rephrased self-contained version from the compaction response, if any.
+	replaceLastAIMessage(state.Messages, newStateDelta.LastMessage)
 
 	// Create a new warmup conversation from scratch in order to warm up the cache for the compacted state.
 	warmupConv := model.NewConversation(state.RequestNum, 0, model.ToolResultLimits{}) // The topic fade duration is carried by the state.
@@ -180,14 +188,15 @@ func parseStateDelta(content string) (conversationStateDelta, error) {
 		// Decode one JSON value starting at the opening brace,
 		// ignoring any text that follows it.
 		var delta struct {
-			Topics *[]string `json:"topics"`
-			Facts  *[]string `json:"facts"`
+			Topics      *[]string `json:"topics"`
+			Facts       *[]string `json:"facts"`
+			LastMessage *string   `json:"last_message"`
 		}
 		err := json.NewDecoder(strings.NewReader(content[i:])).Decode(&delta)
 		if err != nil {
 			continue
 		}
-		if delta.Topics == nil && delta.Facts == nil {
+		if delta.Topics == nil && delta.Facts == nil && delta.LastMessage == nil {
 			continue // not the state object, look for the next one
 		}
 		result := conversationStateDelta{}
@@ -197,9 +206,33 @@ func parseStateDelta(content string) (conversationStateDelta, error) {
 		if delta.Facts != nil {
 			result.Facts = *delta.Facts
 		}
+		if delta.LastMessage != nil {
+			result.LastMessage = strings.TrimSpace(*delta.LastMessage)
+		}
 		return result, nil
 	}
 	return conversationStateDelta{}, errors.New("no conversation state JSON object found in llm response")
+}
+
+// replaceLastAIMessage replaces the text of the trailing AI message with the
+// rephrased self-contained version returned by the compaction LLM, so the
+// compacted history stays understandable without the dropped messages.
+// It is a no-op when no rephrased message was returned or the last message is
+// not a plain-text AI message.
+func replaceLastAIMessage(msgs []llms.MessageContent, text string) {
+	if text == "" || len(msgs) == 0 {
+		return
+	}
+	last := &msgs[len(msgs)-1]
+	if last.Role != llms.ChatMessageTypeAI {
+		return
+	}
+	for _, part := range last.Parts {
+		if _, ok := part.(llms.TextContent); !ok {
+			return // keep messages containing tool calls unchanged
+		}
+	}
+	last.Parts = []llms.ContentPart{llms.TextPart(text)}
 }
 
 func mergeState(s model.StructuredConversationState, d conversationStateDelta, now time.Time) model.StructuredConversationState {

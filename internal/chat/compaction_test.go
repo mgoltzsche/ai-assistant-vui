@@ -87,6 +87,36 @@ func TestParseStateDelta(t *testing.T) {
 			},
 		},
 		{
+			name:    "with last_message",
+			content: `{"topics": ["Germany"], "facts": [], "last_message": "The capital of Germany is Berlin."}`,
+			expected: conversationStateDelta{
+				Topics:      []string{"Germany"},
+				Facts:       []string{},
+				LastMessage: "The capital of Germany is Berlin.",
+			},
+		},
+		{
+			name:    "last_message only",
+			content: `{"last_message": "Sure, here is the recipe for the cake you asked about."}`,
+			expected: conversationStateDelta{
+				LastMessage: "Sure, here is the recipe for the cake you asked about.",
+			},
+		},
+		{
+			name:    "last_message with escaped newlines",
+			content: `{"last_message": "line one\nline two"}`,
+			expected: conversationStateDelta{
+				LastMessage: "line one\nline two",
+			},
+		},
+		{
+			name:    "whitespace-only last_message",
+			content: `{"topics": [], "last_message": "   "}`,
+			expected: conversationStateDelta{
+				Topics: []string{},
+			},
+		},
+		{
 			name:    "no JSON",
 			content: "no JSON here",
 			errMsg:  "no conversation state JSON object found",
@@ -183,5 +213,94 @@ func TestRunCompactionRetries(t *testing.T) {
 
 		require.ErrorContains(t, err, "failed after 0 retries")
 		assert.Equal(t, 1, llm.calls)
+	})
+}
+
+func TestRunCompactionRephrasesLastMessage(t *testing.T) {
+	noWarmup := func(context.Context, *model.Conversation) error { return nil }
+
+	t.Run("replaces the retained AI message with the rephrased version", func(t *testing.T) {
+		llm := &fakeCompactionLLM{responses: []string{
+			`{"topics": ["Germany"], "facts": [], "last_message": "Berlin is the capital and largest city of Germany. It has about 3.7 million inhabitants."}`,
+		}}
+		c := &ConversationCompaction{llm: llm}
+		conv := newCompactionTestConversation()
+
+		err := c.RunCompaction(context.Background(), conv, noWarmup)
+
+		require.NoError(t, err)
+		msgs := conv.State().Messages
+		require.Len(t, msgs, 1)
+		assert.Equal(t, llms.ChatMessageTypeAI, msgs[0].Role)
+		assert.Equal(t, "Berlin is the capital and largest city of Germany. It has about 3.7 million inhabitants.",
+			model.FormatMessage(msgs[0])[len("AI: "):])
+	})
+
+	t.Run("keeps the original message when no rephrased version is returned", func(t *testing.T) {
+		llm := &fakeCompactionLLM{responses: []string{
+			`{"topics": ["Germany"], "facts": []}`,
+		}}
+		c := &ConversationCompaction{llm: llm}
+		conv := newCompactionTestConversation()
+
+		err := c.RunCompaction(context.Background(), conv, noWarmup)
+
+		require.NoError(t, err)
+		msgs := conv.State().Messages
+		require.Len(t, msgs, 1)
+		assert.Equal(t, "Berlin is the capital and largest city of Germany.",
+			model.FormatMessage(msgs[0])[len("AI: "):])
+	})
+}
+
+func TestReplaceLastAIMessage(t *testing.T) {
+	aiMsg := func(parts ...llms.ContentPart) llms.MessageContent {
+		return llms.MessageContent{Role: llms.ChatMessageTypeAI, Parts: parts}
+	}
+
+	t.Run("replaces the text parts of the last AI message", func(t *testing.T) {
+		msgs := []llms.MessageContent{
+			llms.TextParts(llms.ChatMessageTypeHuman, "tell me more"),
+			aiMsg(llms.TextPart("Sure. "), llms.TextPart("It is big.")),
+		}
+
+		replaceLastAIMessage(msgs, "Berlin is big.")
+
+		require.Len(t, msgs[1].Parts, 1)
+		assert.Equal(t, "Berlin is big.", msgs[1].Parts[0].(llms.TextContent).Text)
+	})
+
+	t.Run("no-op without rephrased text", func(t *testing.T) {
+		msgs := []llms.MessageContent{aiMsg(llms.TextPart("original"))}
+
+		replaceLastAIMessage(msgs, "")
+
+		assert.Equal(t, "original", msgs[0].Parts[0].(llms.TextContent).Text)
+	})
+
+	t.Run("no-op when the last message is not from the AI", func(t *testing.T) {
+		msgs := []llms.MessageContent{
+			aiMsg(llms.TextPart("original")),
+			llms.TextParts(llms.ChatMessageTypeHuman, "user reply"),
+		}
+
+		replaceLastAIMessage(msgs, "rephrased")
+
+		assert.Equal(t, "original", msgs[0].Parts[0].(llms.TextContent).Text)
+		assert.Equal(t, "user reply", msgs[1].Parts[0].(llms.TextContent).Text)
+	})
+
+	t.Run("no-op when the last AI message contains a tool call", func(t *testing.T) {
+		call := llms.ToolCall{
+			Type:         "function",
+			ID:           "call-1",
+			FunctionCall: &llms.FunctionCall{Name: "some_tool", Arguments: "{}"},
+		}
+		msgs := []llms.MessageContent{aiMsg(llms.TextPart("let me check"), call)}
+
+		replaceLastAIMessage(msgs, "rephrased")
+
+		require.Len(t, msgs[0].Parts, 2)
+		assert.Equal(t, "let me check", msgs[0].Parts[0].(llms.TextContent).Text)
 	})
 }
