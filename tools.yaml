@@ -51,6 +51,24 @@ tools:
           RESPONSE="$(lynx --dump --nonumbers --nolist --display_charset=utf-8 --stderr "https://www.nytimes.com/search?query=$PARAM_TOPIC")"
           echo "$RESPONSE" | sed 's/PRINT EDITION//g'
 
+  # weather tools
+  weather:
+    description: Get the current outdoor weather for a given location.
+    parameters:
+      location:
+        description: The city or location to get the outdoor weather for. Defaults to the caller's location when omitted.
+        required: false
+      rationale:
+        description: The rationale for calling this tool with these parameters.
+    container:
+      image: alpine/curl:8.24.0
+      command: /bin/sh
+      args:
+        - -euc
+        - |
+          # wttr.in geolocates the caller by IP when no location is given.
+          curl -fsS "https://wttr.in/${PARAM_LOCATION}?format=%l:+%c+%t+(feels+like+%f,+wind+%w,+humidity+%h)"
+
   # playback tools
   get_volume:
     description: Get the current music volume.
