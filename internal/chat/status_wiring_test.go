@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -104,6 +105,8 @@ func (c *capturedChatRequests) functionNames(t *testing.T, n int) []string {
 
 // prefillStatusText returns the status text of the synthetic get_status prefill
 // pair when the given messages end with it (assistant tool_call + tool result).
+// The deterministic prefill call ID tells the synthetic pair apart from a real
+// get_status call the model mimicked, which has the same shape.
 func prefillStatusText(msgs []capturedMsg) (string, bool) {
 	if len(msgs) < 2 {
 		return "", false
@@ -113,10 +116,39 @@ func prefillStatusText(msgs []capturedMsg) (string, bool) {
 	if ai.Role != "assistant" || len(ai.ToolCalls) != 1 || ai.ToolCalls[0].Function.Name != statusToolName {
 		return "", false
 	}
+	if ai.ToolCalls[0].ID != statusPrefillID {
+		return "", false
+	}
 	if tool.Role != "tool" || tool.ToolCallID != ai.ToolCalls[0].ID {
 		return "", false
 	}
 	return tool.textContent(), true
+}
+
+// endsWithPrefillPair reports whether the given messages end with the synthetic
+// get_status prefill pair (assistant tool_call + tool result).
+func endsWithPrefillPair(msgs []capturedMsg) bool {
+	_, ok := prefillStatusText(msgs)
+	return ok
+}
+
+// lastToolResult returns the last message when it is a tool result.
+func lastToolResult(msgs []capturedMsg) (capturedMsg, bool) {
+	if len(msgs) == 0 || msgs[len(msgs)-1].Role != "tool" {
+		return capturedMsg{}, false
+	}
+	return msgs[len(msgs)-1], true
+}
+
+// countToolResults returns the number of tool result messages.
+func countToolResults(msgs []capturedMsg) int {
+	n := 0
+	for _, m := range msgs {
+		if m.Role == "tool" {
+			n++
+		}
+	}
+	return n
 }
 
 // sseDeltaResponse builds an OpenAI-compatible streaming response carrying the
@@ -211,7 +243,12 @@ func TestStatusPrefillInjectedAndNotRecorded(t *testing.T) {
 	}
 }
 
-func TestStatusPrefillStableAcrossTurns(t *testing.T) {
+// TestStatusPrefillDroppedAfterRealToolCall verifies that the synthetic prefill
+// is only injected while the pending user question has no real tool results:
+// once a tool call round-trip happened, the real tool result must be the most
+// recent one, otherwise the model answers the prefilled status instead of the
+// tool result it is supposed to reconcile.
+func TestStatusPrefillDroppedAfterRealToolCall(t *testing.T) {
 	var statusCalls int32
 	provider := statusFunc(func() (string, bool) {
 		return fmt.Sprintf("snapshot-%d", atomic.AddInt32(&statusCalls, 1)), true
@@ -239,7 +276,7 @@ func TestStatusPrefillStableAcrossTurns(t *testing.T) {
 	}}
 	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
 	requests := make(chan ChatCompletionRequest, 1)
-	r1 := conv.AddUserRequest(llms.TextPart("first"))
+	r1 := conv.AddUserRequest(llms.TextPart("who was Marie Curie"))
 	requests <- ChatCompletionRequest{RequestNum: r1}
 	close(requests)
 
@@ -254,15 +291,106 @@ func TestStatusPrefillStableAcrossTurns(t *testing.T) {
 	require.NoError(t, err)
 	drainResponses(t, responses)
 
-	// The first two captured requests are the two turns of the single request;
-	// they must carry the identical status snapshot, and the provider must have
-	// been consulted only once for the whole request.
-	s0, ok0 := prefillStatusText(captured.fullMessages(t, 0))
-	s1, ok1 := prefillStatusText(captured.fullMessages(t, 1))
-	require.True(t, ok0 && ok1, "both turns must carry the prefill pair")
-	assert.Equal(t, "snapshot-1", s0)
-	assert.Equal(t, s0, s1, "the status must be stable across the tool-call round-trips of one request")
+	// The first turn answers the pending question from the prefilled status.
+	first := captured.fullMessages(t, 0)
+	status, ok := prefillStatusText(first)
+	require.True(t, ok, "the first turn must carry the prefill pair")
+	assert.Equal(t, "snapshot-1", status)
+
+	// The reconcile turn must end with the real tool result and carry no
+	// synthetic pair.
+	second := captured.fullMessages(t, 1)
+	assert.False(t, endsWithPrefillPair(second),
+		"the turn that reconciles a real tool result must not carry the prefill pair")
+	result, ok := lastToolResult(second)
+	require.True(t, ok, "the reconcile turn must end with a tool result")
+	assert.Equal(t, "call-1", result.ToolCallID)
+	assert.Contains(t, result.textContent(), "fake tool result")
+
+	// The snapshot is still computed once per request.
 	assert.Equal(t, int32(1), atomic.LoadInt32(&statusCalls), "the snapshot is computed once per request")
+}
+
+// TestPrefillSurvivesRetryWithoutToolCall verifies that the prefill is dropped
+// for real tool results only: a retry that recorded no tool result keeps it.
+func TestPrefillSurvivesRetryWithoutToolCall(t *testing.T) {
+	captured := &capturedChatRequests{}
+	var attempts int32
+	llm := &LLM{LLMConfig: LLMConfig{
+		ServerURL: "http://localhost:1",
+		APIKey:    "test",
+		HTTPClient: doerFunc(func(req *http.Request) (*http.Response, error) {
+			b, _ := io.ReadAll(req.Body)
+			captured.add(string(b))
+			if atomic.AddInt32(&attempts, 1) == 1 {
+				return nil, errors.New("connection reset")
+			}
+			return sseDeltaResponse("Done."), nil
+		}),
+	}, MaxTurns: 5}
+	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
+	reqNum := conv.AddUserRequest(llms.TextPart("what time is it?"))
+	ch := make(chan ResponseChunk, 10)
+
+	err := llm.ChatCompletion(context.Background(), reqNum, "sys", nil, conv, ResponseChan(ch),
+		TransientMessages{Prefill: PrefillMessages("Current time: 2026-12-20 19:20.")})
+	require.NoError(t, err)
+
+	require.True(t, endsWithPrefillPair(captured.fullMessages(t, 0)))
+	require.True(t, endsWithPrefillPair(captured.fullMessages(t, 1)),
+		"a retry that recorded no tool result must keep the prefill")
+}
+
+// TestMimicStatusCallReplacesPrefill verifies that a model calling get_status
+// anyway costs one round-trip and leaves exactly one status result in the
+// request: the real tool result replaces the synthetic one.
+func TestMimicStatusCallReplacesPrefill(t *testing.T) {
+	captured := &capturedChatRequests{}
+	var firstTurn int32 = 1
+	llm := LLM{LLMConfig: LLMConfig{
+		ServerURL: "http://localhost:1",
+		APIKey:    "test",
+		HTTPClient: doerFunc(func(req *http.Request) (*http.Response, error) {
+			b, _ := io.ReadAll(req.Body)
+			body := string(b)
+			captured.add(body)
+			if !strings.Contains(body, `"stream":true`) {
+				return nonStreamingChatResponse(`{"topics": [], "facts": []}`), nil
+			}
+			if atomic.CompareAndSwapInt32(&firstTurn, 1, 0) {
+				// The model mimics the prefilled call, the real tool answers it.
+				return sseToolCallResponse("mimic-1", statusToolName, "{}"), nil
+			}
+			return sseDeltaResponse("It is seven pm."), nil
+		}),
+	}}
+	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
+	requests := make(chan ChatCompletionRequest, 1)
+	r1 := conv.AddUserRequest(llms.TextPart("what time is it?"))
+	requests <- ChatCompletionRequest{RequestNum: r1}
+	close(requests)
+
+	completer := &Completer{
+		LLM:          llm,
+		Compaction:   &ConversationCompaction{LLMConfig: llm.LLMConfig},
+		SystemPrompt: "sys",
+		Tools:        tools.Noop(),
+		Status:       &fakeStatusProvider{text: "Current time: 2026-12-20 19:20.", ok: true},
+	}
+	responses, err := completer.Run(context.Background(), requests, conv)
+	require.NoError(t, err)
+	drainResponses(t, responses)
+
+	require.True(t, endsWithPrefillPair(captured.fullMessages(t, 0)),
+		"the first turn must carry the prefill pair")
+
+	second := captured.fullMessages(t, 1)
+	assert.False(t, endsWithPrefillPair(second), "the reconcile turn must not carry the synthetic pair")
+	result, ok := lastToolResult(second)
+	require.True(t, ok, "the reconcile turn must end with a tool result")
+	assert.Equal(t, "mimic-1", result.ToolCallID)
+	assert.Contains(t, result.textContent(), "Current time: 2026-12-20 19:20.")
+	assert.Equal(t, 1, countToolResults(second), "the request must carry the real status result only")
 }
 
 func TestStatusPrefillRecomputedPerRequest(t *testing.T) {
@@ -319,7 +447,7 @@ func TestStatusPrefillRecomputedPerRequest(t *testing.T) {
 	assert.Equal(t, "snapshot-2", second, "the status must be recomputed for each request")
 }
 
-func TestWarmupCarriesStatusPrefillAndTools(t *testing.T) {
+func TestWarmupCarriesStatusToolDef(t *testing.T) {
 	captured := &capturedChatRequests{}
 	llm := &LLM{LLMConfig: LLMConfig{
 		ServerURL: "http://localhost:1",
@@ -334,15 +462,13 @@ func TestWarmupCarriesStatusPrefillAndTools(t *testing.T) {
 	conv.AddUserRequest(llms.TextPart("hi"))
 	conv.AddAIResponse(1, "hello")
 
-	prefill := PrefillMessages("Current time: 2026-12-20 19:20.")
 	toolDefs := []tools.Tool{&statusTool{provider: &fakeStatusProvider{text: "x", ok: true}}}
 
-	require.NoError(t, llm.WarmupChatCompletion(context.Background(), 1, "sys", toolDefs, conv, prefill...))
+	require.NoError(t, llm.WarmupChatCompletion(context.Background(), 1, "sys", toolDefs, conv))
 
 	msgs := captured.fullMessages(t, 0)
-	status, ok := prefillStatusText(msgs)
-	require.True(t, ok, "the warmup request must carry the same prefill pair as the real request")
-	assert.Equal(t, "Current time: 2026-12-20 19:20.", status)
+	assert.False(t, endsWithPrefillPair(msgs),
+		"the warmup must not carry the prefill pair: it follows the user request, which the warmup cannot know")
 	assert.Contains(t, captured.functionNames(t, 0), statusToolName,
 		"the warmup request must offer the same get_status tool as the real request")
 }

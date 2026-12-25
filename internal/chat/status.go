@@ -17,10 +17,8 @@ const (
 	// referenced by the synthetic prefill messages.
 	statusToolName = "get_status"
 
-	// statusPrefillID is the deterministic tool-call ID used by the synthetic
-	// prefill pair. It is kept stable across requests so the injected prefix is
-	// byte-identical (keeping the LocalAI prefix cache warm) and it is at least
-	// 5 characters long because model.FormatMessage slices ID[:5] when logging.
+	// statusPrefillID is the deterministic tool-call ID used by the synthetic prefill pair.
+	// It is at least 5 characters long because model.FormatMessage slices ID[:5] when logging.
 	statusPrefillID = "status-0"
 )
 
@@ -96,8 +94,8 @@ func (p compositeStatusProvider) Status() (string, bool) {
 const DefaultTimeFormat = "3:04 PM on Monday, January 2, 2006"
 
 // TimeStatusProvider reports the current time, rounded to the minute. Minute
-// rounding keeps the injected prefix identical within a minute so the LocalAI
-// prefix cache stays warm. It uses the host timezone.
+// rounding keeps the injected sentence identical between requests within the
+// same minute. It uses the host timezone.
 type TimeStatusProvider struct {
 	// Now returns the current time. Defaults to time.Now, override in tests.
 	Now func() time.Time
@@ -142,6 +140,11 @@ func (p *TimeStatusProvider) Status() (string, bool) {
 // the model continues by answering the pending user question with the fresh
 // status already in context - avoiding the recency-anchoring problems a plain
 // system-message append would cause.
+//
+// That trained continuation is also what makes the pair demanding: the model
+// reads the prefilled result as the freshest tool result and answers it. The
+// pair must therefore never follow real tool results, see
+// TransientMessages.Prefill.
 func PrefillMessages(statusText string) []llms.MessageContent {
 	return []llms.MessageContent{
 		{

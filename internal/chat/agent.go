@@ -63,10 +63,10 @@ func (a *Agent) invoke(ctx context.Context, prompt string, reqNum int64, ch Resp
 		tools = append(tools, &statusTool{provider: a.Status})
 	}
 
-	var transient []llms.MessageContent
+	var transient TransientMessages
 	if a.Status != nil {
 		if text, ok := a.Status.Status(); ok {
-			transient = PrefillMessages(text)
+			transient.Prefill = PrefillMessages(text)
 		}
 	}
 
@@ -74,7 +74,7 @@ func (a *Agent) invoke(ctx context.Context, prompt string, reqNum int64, ch Resp
 
 	conv.AddUserRequest(llms.TextPart(prompt))
 
-	err = a.LLM.ChatCompletion(ctx, reqNum, a.SystemPrompt, tools, conv, ch, transient...)
+	err = a.LLM.ChatCompletion(ctx, reqNum, a.SystemPrompt, tools, conv, ch, transient)
 	if err != nil {
 		return err
 	}

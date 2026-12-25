@@ -45,6 +45,20 @@ type LLMConfig struct {
 	HTTPClient HTTPDoer
 }
 
+// TransientMessages are appended to the message history of the LLM requests of
+// one chat completion without being recorded in the conversation.
+type TransientMessages struct {
+	// Always is appended to every LLM request of the completion, e.g. to satisfy
+	// APIs that require a user message (LocalAI 4) without polluting the history.
+	Always []llms.MessageContent
+
+	// Prefill is a synthetic tool call + result pair that answers the pending
+	// user question up front, e.g. the current time. The completion loop drops it
+	// as soon as real tool results are pending: as the most recent tool result it
+	// would otherwise be answered instead of the real tool results.
+	Prefill []llms.MessageContent
+}
+
 type LLM struct {
 	LLMConfig
 
@@ -88,9 +102,8 @@ func (c *LLM) ensureLLM() error {
 
 // ChatCompletion runs the chat completion for the given conversation until the response is complete.
 // The transient messages are appended to the message history of each LLM request without being
-// recorded in the conversation, e.g. to satisfy APIs that require a user message
-// (LocalAI 4) without polluting the conversation history.
-func (c *LLM) ChatCompletion(ctx context.Context, reqNum int64, systemPrompt string, fn []tools.Tool, conv *model.Conversation, ch ResponseSink, transientMessages ...llms.MessageContent) error {
+// recorded in the conversation, see TransientMessages.
+func (c *LLM) ChatCompletion(ctx context.Context, reqNum int64, systemPrompt string, fn []tools.Tool, conv *model.Conversation, ch ResponseSink, transient TransientMessages) error {
 	if err := c.ensureLLM(); err != nil {
 		return err
 	}
@@ -128,7 +141,7 @@ func (c *LLM) ChatCompletion(ctx context.Context, reqNum int64, systemPrompt str
 			fns = tools.NewCallLoopPreventingProvider(nil)
 		}
 
-		err := c.createChatCompletion(ctx, reqNum, systemPrompt, fns, conv, ch, transientMessages...)
+		err := c.createChatCompletion(ctx, reqNum, systemPrompt, fns, conv, ch, transient)
 		if err == nil {
 			return nil
 		}
@@ -138,6 +151,10 @@ func (c *LLM) ChatCompletion(ctx context.Context, reqNum int64, systemPrompt str
 		}
 
 		if _, ok := err.(*reconcileError); ok {
+			// A real tool result is now the most recent context. Drop the synthetic
+			// prefill: as the freshest tool result it would be answered instead of
+			// the real tool results this turn is supposed to reconcile.
+			transient.Prefill = nil
 			continue // tool call round-trip, request the next completion
 		}
 
@@ -183,7 +200,12 @@ const (
 	maxOverflowRetries  = 2 // trim-and-retry attempts on context size overflow
 )
 
-func (c *LLM) WarmupChatCompletion(ctx context.Context, reqNum int64, systemPrompt string, toolDefs []tools.Tool, conv *model.Conversation, transientMessages ...llms.MessageContent) error {
+// WarmupChatCompletion requests a completion that is dropped after the first
+// token, in order to warm up the inference server's cache for the given
+// conversation and tool definitions.
+// It takes no transient messages: only the conversation history is shared with
+// the next real request, a synthetic prefill appended here would never recur.
+func (c *LLM) WarmupChatCompletion(ctx context.Context, reqNum int64, systemPrompt string, toolDefs []tools.Tool, conv *model.Conversation) error {
 	if err := c.ensureLLM(); err != nil {
 		return err
 	}
@@ -202,17 +224,17 @@ func (c *LLM) WarmupChatCompletion(ctx context.Context, reqNum int64, systemProm
 	}()
 
 	fns := tools.NewCallLoopPreventingProvider(toolDefs)
-	_, err := c.generateContent(ctx, reqNum, systemPrompt, fns, conv, ResponseChan(ignore), transientMessages...)
+	_, err := c.generateContent(ctx, reqNum, systemPrompt, fns, conv, ResponseChan(ignore), TransientMessages{})
 
 	return err
 }
 
-func (c *LLM) createChatCompletion(ctx context.Context, reqNum int64, systemPrompt string, fns *tools.CallLoopPreventingProvider, conv *model.Conversation, ch ResponseSink, transientMessages ...llms.MessageContent) error {
+func (c *LLM) createChatCompletion(ctx context.Context, reqNum int64, systemPrompt string, fns *tools.CallLoopPreventingProvider, conv *model.Conversation, ch ResponseSink, transient TransientMessages) error {
 	if conv.RequestCounter() > reqNum {
 		return nil // skip outdated request (user requested something else)
 	}
 
-	toolCalls, err := c.generateContent(ctx, reqNum, systemPrompt, fns, conv, ch, transientMessages...)
+	toolCalls, err := c.generateContent(ctx, reqNum, systemPrompt, fns, conv, ch, transient)
 	if err != nil {
 		return err
 	}
@@ -247,7 +269,7 @@ func (c *LLM) createChatCompletion(ctx context.Context, reqNum int64, systemProm
 	return nil
 }
 
-func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt string, fns *tools.CallLoopPreventingProvider, conv *model.Conversation, ch ResponseSink, transientMessages ...llms.MessageContent) ([]aiToolCall, error) {
+func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt string, fns *tools.CallLoopPreventingProvider, conv *model.Conversation, ch ResponseSink, transient TransientMessages) ([]aiToolCall, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -264,7 +286,9 @@ func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt st
 	}
 
 	toolCalls := make([]aiToolCall, 0, 10)
-	messages := append(conv.Messages(systemPrompt), transientMessages...)
+	messages := conv.Messages(systemPrompt)
+	messages = append(messages, transient.Always...)
+	messages = append(messages, transient.Prefill...)
 
 	printMessages(messages)
 

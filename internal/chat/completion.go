@@ -63,9 +63,12 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 				// status prefill as a regular request (appended after the "Hi"
 				// message). The get_status tool itself is not registered for the
 				// intro: the greeting is not expected to call tools.
-				introTransient := append([]llms.MessageContent{introMsg}, c.statusPrefill()...)
+				introTransient := TransientMessages{
+					Always:  []llms.MessageContent{introMsg},
+					Prefill: c.statusPrefill(),
+				}
 
-				err := c.LLM.ChatCompletion(ctx, introReqNum, introPrompt, nil, conv, introRecorder, introTransient...)
+				err := c.LLM.ChatCompletion(ctx, introReqNum, introPrompt, nil, conv, introRecorder, introTransient)
 				if err != nil {
 					slog.Error("failed to generate greeting", "err", err)
 				}
@@ -100,11 +103,12 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 				toolDefs = append(toolDefs, &statusTool{provider: c.Status})
 			}
 
-			// Compute the status snapshot once per request so it is identical across
-			// all tool-call round-trips (reconcile turns) of this request.
+			// Compute the status snapshot once per request. It is injected as the
+			// prefill of the first LLM turn and dropped from the reconcile turns that
+			// follow a real tool call, see TransientMessages.
 			statusPrefill := c.statusPrefill()
 
-			err = c.LLM.ChatCompletion(ctx, req.RequestNum, c.SystemPrompt, toolDefs, conv, recorder, statusPrefill...)
+			err = c.LLM.ChatCompletion(ctx, req.RequestNum, c.SystemPrompt, toolDefs, conv, recorder, TransientMessages{Prefill: statusPrefill})
 			if err != nil {
 				slog.Error("chat completion failed", "err", err)
 
@@ -122,10 +126,12 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 				RequestNum: req.RequestNum,
 			})
 
-			// Warm up the cache for the compacted state with the same tool defs and
-			// status prefill as the real request, otherwise the warmup defeats its own cache.
+			// Warm up the cache for the compacted state with the same tool defs as the
+			// real request, otherwise the warmup defeats its own cache. The status
+			// prefill is left out: it follows the user request, which the warmup cannot
+			// know in advance, so it would never be part of a warmed prefix.
 			err = c.Compaction.RunCompaction(ctx, conv, func(ctx context.Context, warmupConv *model.Conversation) error {
-				return c.LLM.WarmupChatCompletion(ctx, req.RequestNum, c.SystemPrompt, toolDefs, warmupConv, statusPrefill...)
+				return c.LLM.WarmupChatCompletion(ctx, req.RequestNum, c.SystemPrompt, toolDefs, warmupConv)
 			})
 			if err != nil {
 				slog.Error("conversation compaction failed", "err", err)
