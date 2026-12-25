@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 
 	"github.com/mgoltzsche/ai-assistant-vui/internal/model"
+	"github.com/mgoltzsche/ai-assistant-vui/internal/textutil"
 	"github.com/mgoltzsche/ai-assistant-vui/internal/tools"
 	"github.com/tmc/langchaingo/llms"
 )
@@ -192,6 +194,16 @@ func (r *responseRecorder) Send(chunk ResponseChunk) {
 	case model.MessageTypeEnd:
 		// Collect chunks into sentences
 		for sentence := r.collector.Add(chunk); sentence != ""; sentence = r.collector.Next() {
+			// Strip emoji from complete sentences (not from the raw chunks which
+			// may split multi-byte emoji) before recording, so the conversation
+			// history stays clean and doesn't prime the model to use emoji, and
+			// before forwarding, so the TTS never speaks emoji.
+			// The sentence's surrounding whitespace is kept: it is what separates
+			// this sentence from the next chunk of the stream.
+			sentence = textutil.StripEmojiKeepSpaces(sentence)
+			if strings.TrimSpace(sentence) == "" {
+				continue
+			}
 			if r.recordSentence(chunk.RequestNum, sentence) {
 				r.output <- ResponseChunk{
 					Type:       model.MessageTypeChunk,

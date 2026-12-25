@@ -42,6 +42,77 @@ func TestResponseRecorderRecordsFullResponseAtEnd(t *testing.T) {
 	assert.Equal(t, model.MessageTypeEnd, forwarded[2].Type)
 }
 
+func TestResponseRecorderStripsEmoji(t *testing.T) {
+	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
+	reqNum := conv.AddUserRequest(llms.TextPart("hello"))
+	out := make(chan ResponseChunk, 10)
+	recorder := &responseRecorder{output: out, conv: conv}
+
+	recorder.Send(ResponseChunk{Type: model.MessageTypeChunk, RequestNum: reqNum, Text: "It is sunny 🙂 today. 🙂"})
+	recorder.Send(ResponseChunk{Type: model.MessageTypeEnd, RequestNum: reqNum})
+
+	msgs := conv.State().Messages
+	require.Len(t, msgs, 2, "the emoji-free sentences should be recorded")
+	assert.Equal(t, "ai: It is sunny today. ", model.FormatMessage(msgs[1]),
+		"the sentence keeps the whitespace that separates it from the next one")
+
+	forwarded := drainChunks(out)
+	require.Len(t, forwarded, 2, "the emoji-only sentence should be dropped")
+	assert.Equal(t, "It is sunny today. ", forwarded[0].Text, "the forwarded sentence should be free of emoji")
+	assert.Equal(t, model.MessageTypeEnd, forwarded[1].Type)
+}
+
+// TestResponseRecorderKeepsSentenceSeparators guards against trimming the
+// whitespace that separates the emitted sentences: the sentence splitters
+// re-join the chunks they receive, so trimming them runs sentences together.
+func TestResponseRecorderKeepsSentenceSeparators(t *testing.T) {
+	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
+	reqNum := conv.AddUserRequest(llms.TextPart("hello"))
+	out := make(chan ResponseChunk, 10)
+	recorder := &responseRecorder{output: out, conv: conv}
+
+	recorder.Send(ResponseChunk{Type: model.MessageTypeChunk, RequestNum: reqNum, Text: "Hello there. How are you?"})
+	recorder.Send(ResponseChunk{Type: model.MessageTypeEnd, RequestNum: reqNum})
+
+	var joined strings.Builder
+	for _, chunk := range drainChunks(out) {
+		if chunk.Type == model.MessageTypeChunk {
+			joined.WriteString(chunk.Text)
+		}
+	}
+
+	assert.Equal(t, "Hello there. How are you?", joined.String(),
+		"joining the forwarded sentences must reproduce the response")
+}
+
+// TestRecorderSentencesSurviveSecondSplit feeds the recorder's output through
+// ChunksToSentences, as the audio pipeline does, verifying the sentences stay
+// separate and keep the whitespace that separates them.
+func TestRecorderSentencesSurviveSecondSplit(t *testing.T) {
+	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
+	reqNum := conv.AddUserRequest(llms.TextPart("hello"))
+	out := make(chan ResponseChunk, 10)
+	recorder := &responseRecorder{output: out, conv: conv}
+
+	recorder.Send(ResponseChunk{Type: model.MessageTypeChunk, RequestNum: reqNum, Text: "Hello there. How are you?"})
+	recorder.Send(ResponseChunk{Type: model.MessageTypeEnd, RequestNum: reqNum})
+
+	in := make(chan ResponseChunk, 4)
+	for _, chunk := range drainChunks(out) {
+		in <- chunk
+	}
+	close(in)
+
+	texts := make([]string, 0, 2)
+	for chunk := range ChunksToSentences(in) {
+		if chunk.Type == model.MessageTypeChunk {
+			texts = append(texts, chunk.Text)
+		}
+	}
+
+	assert.Equal(t, []string{"Hello there. ", "How are you?"}, texts)
+}
+
 func TestResponseRecorderDropsInterruptedResponse(t *testing.T) {
 	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
 	reqNum := conv.AddUserRequest(llms.TextPart("first request"))

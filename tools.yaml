@@ -67,7 +67,7 @@ tools:
         - -euc
         - |
           # wttr.in geolocates the caller by IP when no location is given.
-          curl -fsS "https://wttr.in/${PARAM_LOCATION}?format=%l:+%c+%t+(feels+like+%f,+wind+%w,+humidity+%h)"
+          curl -fsS "https://wttr.in/${PARAM_LOCATION}?format=%l:+%C+%t+(feels+like+%f,+wind+%w,+humidity+%h)"
 
   # playback tools
   get_volume:

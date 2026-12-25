@@ -56,6 +56,24 @@ func TestAddToolCallResponseTruncates(t *testing.T) {
 	assert.Contains(t, resp.Content, "truncated")
 }
 
+func TestAddToolCallResponseStripsEmoji(t *testing.T) {
+	conv := NewConversation(1, 0, ToolResultLimits{})
+	reqNum := conv.AddUserRequest(llms.TextPart("hi"))
+
+	conv.AddToolCallResponse(reqNum, llms.ToolCall{
+		ID:           "call-1",
+		Type:         "function",
+		FunctionCall: &llms.FunctionCall{Name: "weather", Arguments: "{}"},
+	}, "  Berlin: ☀️ +24°C\n  humidity 40%")
+
+	msgs := conv.State().Messages
+	require.Len(t, msgs, 3)
+	resp, ok := msgs[2].Parts[0].(llms.ToolCallResponse)
+	require.True(t, ok)
+	assert.Equal(t, "  Berlin:  +24°C\n  humidity 40%", resp.Content,
+		"emoji should be removed while the whitespace formatting is kept")
+}
+
 func TestToolResultTotalBudget(t *testing.T) {
 	conv := NewConversation(1, 0, ToolResultLimits{MaxTotalChars: 500})
 	reqNum := conv.AddUserRequest(llms.TextPart("hi"))

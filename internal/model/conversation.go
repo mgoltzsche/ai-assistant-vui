@@ -12,6 +12,8 @@ import (
 
 	"github.com/tmc/langchaingo/llms"
 	"gopkg.in/yaml.v3"
+
+	"github.com/mgoltzsche/ai-assistant-vui/internal/textutil"
 )
 
 type StructuredConversationState struct {
@@ -195,6 +197,10 @@ func (c *Conversation) AddToolCallResponse(requestNum int64, call llms.ToolCall,
 		// ignore response from an outdated request
 		return
 	}
+
+	// Remove emoji from tool results (e.g. weather icons or scraped web content)
+	// so they don't prime the model to respond with emoji.
+	result = textutil.RemoveEmoji(result)
 
 	if c.toolLimits.MaxChars > 0 {
 		result = TruncateMiddle(result, c.toolLimits.MaxChars)

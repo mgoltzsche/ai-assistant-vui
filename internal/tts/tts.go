@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"strings"
 
 	"github.com/mgoltzsche/ai-assistant-vui/internal/model"
+	"github.com/mgoltzsche/ai-assistant-vui/internal/textutil"
 )
 
 type Request = model.Message
@@ -29,7 +29,7 @@ func (g *SpeechGenerator) GenerateAudio(ctx context.Context, requests <-chan Req
 				continue
 			}
 
-			msg := strings.TrimSpace(req.Text)
+			msg := textutil.StripEmoji(req.Text)
 			if msg == "" {
 				continue
 			}
