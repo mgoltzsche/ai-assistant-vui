@@ -40,6 +40,41 @@ func TestResponseRecorderRecordsFullResponseAtEnd(t *testing.T) {
 	assert.True(t, forwarded[0].UserOnly, "user-only chunks should be passed on unchanged")
 	assert.Equal(t, "Hi there.", forwarded[1].Text, "the response should be passed on sentence-wise")
 	assert.Equal(t, model.MessageTypeEnd, forwarded[2].Type)
+	for i, chunk := range forwarded {
+		assert.Equal(t, reqNum, chunk.RequestNum, "forwarded chunk %d should keep the request number", i)
+	}
+}
+
+// TestResponseRecorderPassesThroughInterleavedUserOnlyChunk verifies that a
+// user-only chunk arriving between sentences is forwarded unchanged and in
+// order without being recorded in the conversation or disturbing the
+// sentence collection around it.
+func TestResponseRecorderPassesThroughInterleavedUserOnlyChunk(t *testing.T) {
+	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
+	reqNum := conv.AddUserRequest(llms.TextPart("hello"))
+	out := make(chan ResponseChunk, 10)
+	recorder := &responseRecorder{output: out, conv: conv}
+
+	recorder.Send(ResponseChunk{Type: model.MessageTypeChunk, RequestNum: reqNum, Text: "One. Two."})
+	recorder.Send(ResponseChunk{Type: model.MessageTypeChunk, RequestNum: reqNum, Text: "tool notification", UserOnly: true})
+	recorder.Send(ResponseChunk{Type: model.MessageTypeChunk, RequestNum: reqNum, Text: "Three."})
+	recorder.Send(ResponseChunk{Type: model.MessageTypeEnd, RequestNum: reqNum})
+
+	forwarded := drainChunks(out)
+	require.Len(t, forwarded, 5, "both sentences of the first chunk, the user-only chunk, the flushed sentence and the end chunk should be passed on in order")
+	assert.Equal(t, "One. ", forwarded[0].Text)
+	assert.Equal(t, "Two.", forwarded[1].Text)
+	assert.True(t, forwarded[2].UserOnly, "the user-only chunk should be passed on unchanged")
+	assert.Equal(t, "tool notification", forwarded[2].Text)
+	assert.Equal(t, "Three.", forwarded[3].Text, "the sentence after the user-only chunk should be collected normally")
+	assert.Equal(t, model.MessageTypeEnd, forwarded[4].Type)
+
+	msgs := conv.State().Messages
+	require.Len(t, msgs, 2, "the sentences merge into a single AI message, the user-only chunk must not be recorded")
+	assert.Equal(t, "ai: One. Two. Three.", model.FormatMessage(msgs[1]))
+	for _, msg := range msgs {
+		assert.NotContains(t, model.FormatMessage(msg), "tool notification")
+	}
 }
 
 func TestResponseRecorderStripsEmoji(t *testing.T) {
@@ -83,34 +118,6 @@ func TestResponseRecorderKeepsSentenceSeparators(t *testing.T) {
 
 	assert.Equal(t, "Hello there. How are you?", joined.String(),
 		"joining the forwarded sentences must reproduce the response")
-}
-
-// TestRecorderSentencesSurviveSecondSplit feeds the recorder's output through
-// ChunksToSentences, as the audio pipeline does, verifying the sentences stay
-// separate and keep the whitespace that separates them.
-func TestRecorderSentencesSurviveSecondSplit(t *testing.T) {
-	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
-	reqNum := conv.AddUserRequest(llms.TextPart("hello"))
-	out := make(chan ResponseChunk, 10)
-	recorder := &responseRecorder{output: out, conv: conv}
-
-	recorder.Send(ResponseChunk{Type: model.MessageTypeChunk, RequestNum: reqNum, Text: "Hello there. How are you?"})
-	recorder.Send(ResponseChunk{Type: model.MessageTypeEnd, RequestNum: reqNum})
-
-	in := make(chan ResponseChunk, 4)
-	for _, chunk := range drainChunks(out) {
-		in <- chunk
-	}
-	close(in)
-
-	texts := make([]string, 0, 2)
-	for chunk := range ChunksToSentences(in) {
-		if chunk.Type == model.MessageTypeChunk {
-			texts = append(texts, chunk.Text)
-		}
-	}
-
-	assert.Equal(t, []string{"Hello there. ", "How are you?"}, texts)
 }
 
 func TestResponseRecorderDropsInterruptedResponse(t *testing.T) {

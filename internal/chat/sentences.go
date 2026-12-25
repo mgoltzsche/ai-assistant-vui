@@ -14,38 +14,6 @@ import (
 // append to the response instead of terminating the stream.
 const endOfResponseToken = "</s>"
 
-// ChunksToSentences receives a stream of chunks and returns a stream of sentences.
-func ChunksToSentences(chunks <-chan ResponseChunk) <-chan ResponseChunk {
-	ch := make(chan ResponseChunk)
-
-	go func() {
-		defer close(ch)
-
-		collector := &SentenceCollector{}
-
-		for chunk := range chunks {
-			if chunk.Type == model.MessageTypeChunk && chunk.UserOnly {
-				ch <- chunk
-				continue
-			}
-
-			for sentence := collector.Add(chunk); sentence != ""; sentence = collector.Next() {
-				ch <- ResponseChunk{
-					Type:       model.MessageTypeChunk,
-					RequestNum: chunk.RequestNum,
-					Text:       sentence,
-				}
-			}
-
-			if chunk.Type == model.MessageTypeEnd {
-				ch <- chunk
-			}
-		}
-	}()
-
-	return ch
-}
-
 // SentenceCollector collects response chunks and emits complete sentences.
 type SentenceCollector struct {
 	buf     bytes.Buffer

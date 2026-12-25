@@ -135,7 +135,6 @@ func AudioPipeline(ctx context.Context, cfg config.Configuration, mcpServers mcp
 		return nil, nil, err
 	}
 
-	responses = chat.ChunksToSentences(responses)
 	speeches := speechGen.GenerateAudio(ctx, responses, conversation)
 	resultEvents := assistantEvents(speeches)
 	events := mergeChannels(feedbackMessages, resultEvents)
