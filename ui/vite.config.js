@@ -10,19 +10,23 @@ export default defineConfig({
       targets: [
         {
           src: 'node_modules/@ricky0123/vad-web/dist/vad.worklet.bundle.min.js',
-          dest: './'
+          dest: './',
+          rename: { stripBase: true }
         },
         {
           src: 'node_modules/@ricky0123/vad-web/dist/silero_vad_v5.onnx',
-          dest: './'
+          dest: './',
+          rename: { stripBase: true }
         },
         {
           src: 'node_modules/@ricky0123/vad-web/dist/silero_vad_legacy.onnx',
-          dest: './'
+          dest: './',
+          rename: { stripBase: true }
         },
         {
           src: 'node_modules/onnxruntime-web/dist/*.wasm',
-          dest: './'
+          dest: './',
+          rename: { stripBase: true }
         }
       ]
     })],
