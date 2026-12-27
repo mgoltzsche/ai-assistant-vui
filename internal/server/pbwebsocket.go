@@ -59,20 +59,26 @@ func readWebsocketMessages(ctx context.Context, ws *websocket.Conn, out channel.
 			return err
 		}
 
-		pbMsg := chat.Message{}
-		err = proto.Unmarshal(b, &pbMsg)
-		if err != nil {
-			return err
+		pbMsg := chat.ClientMessage{}
+		if err := proto.Unmarshal(b, &pbMsg); err != nil {
+			// Log and keep reading instead of killing the connection on garbage.
+			slog.Warn("failed to unmarshal websocket message", "err", err)
+			continue
 		}
 
-		slog.Debug("received websocket message", "audio", len(pbMsg.GetAudioMessage()), "text", pbMsg.GetTextMessage())
-
-		out.Publish(model.AudioMessage{
-			WaveData: pbMsg.GetAudioMessage(),
-			Message: model.Message{
-				Text: pbMsg.GetTextMessage(),
-			},
-		})
+		switch pbMsg.WhichKind() {
+		case chat.ClientMessage_Utterance_case:
+			u := pbMsg.GetUtterance()
+			slog.Debug("received utterance", "audio", len(u.GetAudio()), "text", u.GetText())
+			out.Publish(model.AudioMessage{
+				WaveData: u.GetAudio(),
+				Message:  model.Message{Text: u.GetText()},
+			})
+		default:
+			// Unknown fields (e.g. a client sending a newer/other-direction
+			// message) are dropped by protobuf and land here.
+			slog.Debug("received empty/unknown message kind")
+		}
 	}
 }
 
@@ -81,21 +87,23 @@ func streamAgentEvents(ctx context.Context, c channel.Subscriber, ws *websocket.
 	defer s.Stop()
 
 	for msg := range s.ResultChan() {
-		pbMsg := chat.Message{}
+		u := &chat.Utterance{}
 		switch msg.Role {
 		case model.RoleUser:
-			pbMsg.SetRole(chat.Role_USER)
+			u.SetRole(chat.Role_ROLE_USER)
 		case model.RoleAssistant:
-			pbMsg.SetRole(chat.Role_ASSISTANT)
+			u.SetRole(chat.Role_ROLE_ASSISTANT)
 		}
 		if msg.Text != "" {
-			pbMsg.SetTextMessage(msg.Text)
+			u.SetText(msg.Text)
 		}
 		if len(msg.WaveData) > 0 {
-			pbMsg.SetAudioMessage(msg.WaveData)
+			u.SetAudio(msg.WaveData)
 		}
+		pbMsg := &chat.ServerMessage{}
+		pbMsg.SetUtterance(u)
 
-		b, err := proto.Marshal(&pbMsg)
+		b, err := proto.Marshal(pbMsg)
 		if err != nil {
 			return err
 		}
@@ -111,4 +119,25 @@ func streamAgentEvents(ctx context.Context, c channel.Subscriber, ws *websocket.
 	}
 
 	return nil
+}
+
+// sendSnapcastClientConfig pushes the snapserver connection details a native
+// snapclient should connect to. Native clients use it to configure their local
+// snapclient; the browser ignores the message.
+//
+// Hook for follow-up work: the snapserver URL source/config is not wired up
+// yet, so there is no call site yet — only the message type is transported.
+func sendSnapcastClientConfig(ctx context.Context, ws *websocket.Conn, serverURL, clientName string) error {
+	cfg := &chat.SnapcastClientConfig{}
+	cfg.SetServerUrl(serverURL)
+	cfg.SetClientName(clientName)
+	pbMsg := &chat.ServerMessage{}
+	pbMsg.SetSnapcastClientConfig(cfg)
+
+	b, err := proto.Marshal(pbMsg)
+	if err != nil {
+		return fmt.Errorf("marshal snapcast client config: %w", err)
+	}
+
+	return ws.Write(ctx, websocket.MessageBinary, b)
 }

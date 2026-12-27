@@ -5,9 +5,9 @@ INPUT_DEVICE=KLIM Talk
 OUTPUT_DEVICE=ALC1220 Analog
 
 BIN_DIR=$(PWD)/build/bin
-PROTOC_VERSION=34.1
+PROTOC_VERSION=37.1
 PROTOC_GEN_GO=$(BIN_DIR)/protoc-gen-go
-PROTOC_GEN_GO_VERSION=v1.36.11
+PROTOC_GEN_GO_VERSION=v1.36.12
 
 
 all: help
@@ -69,8 +69,9 @@ protoc: ARCH=$(shell uname -m)
 protoc:
 	@[ -f $(BIN_DIR)/protoc ] || { \
 	echo 'Downloading protoc $(PROTOC_VERSION)'; \
+	set -e; \
 	mkdir -p $(BIN_DIR); \
-	TMP_DIR=`mktemp -d --suffix=-aivui-proto`; \
+	TMP_DIR=`mktemp -d`; \
 	trap 'rm -rf $$TMP_DIR' EXIT; \
 	curl -fsSL https://github.com/protocolbuffers/protobuf/releases/download/v$(PROTOC_VERSION)/protoc-$(PROTOC_VERSION)-$(OS)-$(ARCH).zip > $$TMP_DIR/protoc.zip; \
 	unzip -p $$TMP_DIR/protoc.zip bin/protoc > $(BIN_DIR)/protoc; \

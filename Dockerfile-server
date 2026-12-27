@@ -12,7 +12,11 @@ RUN go build -o ai-assistant-vui-server -ldflags '-s -w -extldflags "-static"' .
 FROM node:26-alpine3.24 AS ui
 COPY ui/package.json ui/package-lock.json ui/codegen.js /ui/
 WORKDIR /ui
-RUN npm install
+# --ignore-scripts: esbuild resolves its binary from the @esbuild/* optional
+# dependency at runtime, so its postinstall validation step (which can race with
+# overlayfs and fail with ETXTBSY) is not needed; also avoids running any
+# untrusted install scripts during the image build.
+RUN npm ci --ignore-scripts
 COPY api /api
 RUN npm run generate
 COPY ui /ui

@@ -5,12 +5,38 @@ package chat;
 option go_package = "github.com/mgoltzsche/ai-assistant-vui/internal/generated/api/chat";
 
 enum Role {
-  USER      = 0;
-  ASSISTANT = 1;
+  ROLE_UNSPECIFIED = 0;
+  ROLE_USER        = 1;
+  ROLE_ASSISTANT   = 2;
 }
 
-message Message {
-  Role role           = 1;
-  string text_message = 2;
-  bytes audio_message = 3;
+// Envelope for messages sent by the client to the server.
+message ClientMessage {
+  oneof kind {
+    Utterance utterance = 1; // client -> server: user utterance (mic audio and/or text)
+  }
+}
+
+// Envelope for messages sent by the server to the client.
+message ServerMessage {
+  oneof kind {
+    Utterance            utterance              = 1; // server -> client: echoed user or assistant utterance
+    SnapcastClientConfig snapcast_client_config = 2; // server -> client: "configure snapclient to connect here" (browser ignores)
+  }
+}
+
+message Utterance {
+  Role   role  = 1;
+  string text  = 2;
+  bytes  audio = 3;
+}
+
+// Config for a native snapclient: only connection details. Snapcast-specific
+// control/settings are out of scope: whoever needs them uses snapserver's own
+// protocol / JSON-RPC directly. The browser ignores this message.
+message SnapcastClientConfig {
+  // snapserver endpoint the native snapclient should connect to, e.g.
+  //   tcp://host:1704  (snapclient protocol port)
+  string server_url  = 1;
+  string client_name = 2; // optional name for the snapclient to register with
 }

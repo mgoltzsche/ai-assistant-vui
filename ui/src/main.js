@@ -16,7 +16,7 @@ try {
   const myvad = await MicVAD.new({
     onSpeechEnd: async function(audioSamples) {
       console.log("voice detected")
-      websocket.send({'audioMessage': riffWaveFromFloat32Array(audioSamples, 16000)})
+      websocket.send({ utterance: { audio: riffWaveFromFloat32Array(audioSamples, 16000) } })
     },
   });
 

@@ -26,9 +26,8 @@ export class PbWebsocket {
 
       this.ws = new WebSocket(this.url);
       this.ws.binaryType = 'arraybuffer';
-      this.ws.onmessage = this._onmessage;
       this.ws.onmessage = (event) => {
-        const msg = chat.Message.decode(new Uint8Array(event.data));
+        const msg = chat.ServerMessage.decode(new Uint8Array(event.data));
         console.log('received websocket message:', msg);
         this._onmessage(msg);
       };
@@ -59,7 +58,10 @@ export class PbWebsocket {
 
   send(msg) {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(chat.Message.encode(msg).finish());
+      // ClientMessage only carries client -> server kinds; fromObject
+      // populates the oneof "kind" member correctly, which a plain object
+      // literal would not do.
+      this.ws.send(chat.ClientMessage.encode(chat.ClientMessage.fromObject(msg)).finish());
     } else {
       console.warn("WebSocket is not open. Unable to send message.");
     }

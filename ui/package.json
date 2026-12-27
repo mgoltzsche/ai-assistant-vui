@@ -10,7 +10,7 @@
     "generate": "node codegen.js"
   },
   "devDependencies": {
-    "protobufjs-cli": "^2.3.0",
+    "protobufjs-cli": "^2.7.1",
     "vite": "^6.3.0",
     "vite-plugin-static-copy": "^2.3.1"
   },
