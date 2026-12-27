@@ -14,6 +14,9 @@ try {
   const websocket = new PbWebsocket(`wss://${window.location.host}/channels/default/audio?buffer-ms=50`)
 
   const myvad = await MicVAD.new({
+    model: "v6",
+    // load the onnxruntime wasm files from the site root where they are copied to by the build
+    onnxWASMBasePath: "/",
     onSpeechEnd: async function(audioSamples) {
       console.log("voice detected")
       websocket.send({ utterance: { audio: riffWaveFromFloat32Array(audioSamples, 16000) } })

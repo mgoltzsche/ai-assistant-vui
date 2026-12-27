@@ -14,12 +14,12 @@ export default defineConfig({
           rename: { stripBase: true }
         },
         {
-          src: 'node_modules/@ricky0123/vad-web/dist/silero_vad_v5.onnx',
+          src: 'node_modules/@ricky0123/vad-web/dist/silero_vad_v6.onnx',
           dest: './',
           rename: { stripBase: true }
         },
         {
-          src: 'node_modules/@ricky0123/vad-web/dist/silero_vad_legacy.onnx',
+          src: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded*.mjs',
           dest: './',
           rename: { stripBase: true }
         },
