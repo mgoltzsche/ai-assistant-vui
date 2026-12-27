@@ -73,6 +73,14 @@ function setupWebsocketMessageHandling(websocket, player) {
         }
         break;
       }
+      case "interrupt":
+        // A newer request was accepted: drop the speech retained on pause.
+        player.discard();
+        break;
+      case "resume":
+        // The interruption didn't become a command: continue the interrupted speech.
+        player.resume();
+        break;
       case "snapcastClientConfig":
         // The browser ignores the snapcast client config: it is meant for
         // native clients, which use it to configure the local snapclient.

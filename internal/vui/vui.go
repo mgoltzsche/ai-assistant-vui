@@ -121,11 +121,12 @@ func AudioPipeline(ctx context.Context, cfg config.Configuration, mcpServers mcp
 		},
 	}
 
+	signals, input := splitChannel(input, func(msg AudioMessage) bool { return msg.Signal != "" })
 	audioInput, textInput := splitChannel(input, func(msg AudioMessage) bool { return len(msg.WaveData) > 0 })
 	transcriptions := transcriber.Transcribe(ctx, audioInput)
 	userRequests := wakewordFilter.FilterByWakeWord(transcriptions)
 	userRequestsConverted := chat.ToAudioMessageStreamWithoutAudioData(userRequests)
-	userRequestsConverted = mergeChannels(userRequestsConverted, textInput)
+	userRequestsConverted = mergeChannels(userRequestsConverted, textInput, signals)
 	completionRequests, feedbackMessages := requester.AddUserRequestsToConversation(ctx, userRequestsConverted, conversation)
 	responses, err := chatCompleter.Run(ctx, completionRequests, conversation)
 	if err != nil {

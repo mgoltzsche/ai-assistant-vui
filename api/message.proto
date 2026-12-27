@@ -14,7 +14,19 @@ enum Role {
 message ClientMessage {
   oneof kind {
     Utterance utterance = 1; // client -> server: user utterance (mic audio and/or text)
+    Interrupt interrupt = 2; // client -> server: the user started speaking (barge-in)
+    Resume resume = 3; // client -> server: the VAD fired but no utterance will follow
   }
+}
+
+// Signals that the user started speaking.
+message Interrupt {
+}
+
+// Requests to resume paused speech: sent by the client when the VAD segment
+// ended without producing an utterance, sent by the server when an
+// interruption did not become a command.
+message Resume {
 }
 
 // Envelope for messages sent by the server to the client.
@@ -22,6 +34,8 @@ message ServerMessage {
   oneof kind {
     Utterance            utterance              = 1; // server -> client: echoed user or assistant utterance
     SnapcastClientConfig snapcast_client_config = 2; // server -> client: "configure snapclient to connect here" (browser ignores)
+    Interrupt            interrupt              = 3; // server -> client: a new request was accepted, discard interrupted speech
+    Resume               resume                 = 4; // server -> client: the interruption didn't become a command, continue speaking
   }
 }
 

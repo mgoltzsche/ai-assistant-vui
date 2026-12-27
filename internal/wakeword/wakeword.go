@@ -29,10 +29,13 @@ func (f *Filter) FilterByWakeWord(requests <-chan Message) <-chan Message {
 		defer close(ch)
 
 		for req := range requests {
-			if regex.MatchString(req.Text) {
+			if req.Signal != "" {
+				ch <- req
+			} else if regex.MatchString(req.Text) {
 				ch <- req
 			} else {
 				slog.Info(fmt.Sprintf("user: %s", req.Text))
+				ch <- Message{Signal: model.SignalResumed}
 			}
 		}
 	}()

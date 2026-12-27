@@ -43,6 +43,10 @@ func (o *Output) PlayAudio(ctx context.Context, input <-chan PlayRequest, conv *
 				continue
 			}
 
+			if req.Signal != "" {
+				continue
+			}
+
 			if req.UserOnly || (req.Role == model.RoleAssistant && len(req.Text) > 0) {
 				if req.UserOnly {
 					slog.Info(fmt.Sprintf("assistant: %s", req.Text))

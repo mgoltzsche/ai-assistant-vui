@@ -31,13 +31,16 @@ func (t *Transcriber) Transcribe(ctx context.Context, input <-chan AudioMessage)
 			result, err := t.Service.Transcribe(ctx, msg.WaveData)
 			if err != nil {
 				slog.Error(fmt.Sprintf("transcribe: %s", err))
+				ch <- model.Message{Signal: model.SignalResumed}
 				continue
 			}
 			txt := strings.TrimSuffix(result.Text, "[BLANK_AUDIO]")
-			if strings.TrimSpace(txt) != "" {
-				ch <- model.Message{
-					Text: txt,
-				}
+			if strings.TrimSpace(txt) == "" {
+				ch <- model.Message{Signal: model.SignalResumed}
+				continue
+			}
+			ch <- model.Message{
+				Text: txt,
 			}
 		}
 	}()

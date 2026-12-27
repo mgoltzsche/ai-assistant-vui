@@ -74,6 +74,12 @@ func readWebsocketMessages(ctx context.Context, ws *websocket.Conn, out channel.
 				WaveData: u.GetAudio(),
 				Message:  model.Message{Text: u.GetText()},
 			})
+		case chat.ClientMessage_Interrupt_case:
+			out.Publish(model.AudioMessage{Message: model.Message{Signal: model.SignalInterrupt}})
+		case chat.ClientMessage_Resume_case:
+			// The VAD segment ended without an utterance: resolve the
+			// interruption with a resume.
+			out.Publish(model.AudioMessage{Message: model.Message{Signal: model.SignalMisfire}})
 		default:
 			// Unknown fields (e.g. a client sending a newer/other-direction
 			// message) are dropped by protobuf and land here.
@@ -87,6 +93,23 @@ func streamAgentEvents(ctx context.Context, c channel.Subscriber, ws *websocket.
 	defer s.Stop()
 
 	for msg := range s.ResultChan() {
+		if msg.Signal == model.SignalResumed {
+			// The interruption didn't become a command: the client continues
+			// with its retained speech.
+			if err := writeServerMessage(ctx, ws, func(m *chat.ServerMessage) { m.SetResume(&chat.Resume{}) }); err != nil {
+				return err
+			}
+			continue
+		}
+
+		if msg.Role == model.RoleUser {
+			// A new request was accepted: the client discards the speech it
+			// had retained in case of a resume.
+			if err := writeServerMessage(ctx, ws, func(m *chat.ServerMessage) { m.SetInterrupt(&chat.Interrupt{}) }); err != nil {
+				return err
+			}
+		}
+
 		u := &chat.Utterance{}
 		switch msg.Role {
 		case model.RoleUser:
@@ -100,16 +123,8 @@ func streamAgentEvents(ctx context.Context, c channel.Subscriber, ws *websocket.
 		if len(msg.WaveData) > 0 {
 			u.SetAudio(msg.WaveData)
 		}
-		pbMsg := &chat.ServerMessage{}
-		pbMsg.SetUtterance(u)
 
-		b, err := proto.Marshal(pbMsg)
-		if err != nil {
-			return err
-		}
-
-		err = ws.Write(ctx, websocket.MessageBinary, b)
-		if err != nil {
+		if err := writeServerMessage(ctx, ws, func(m *chat.ServerMessage) { m.SetUtterance(u) }); err != nil {
 			return err
 		}
 	}
@@ -119,6 +134,18 @@ func streamAgentEvents(ctx context.Context, c channel.Subscriber, ws *websocket.
 	}
 
 	return nil
+}
+
+func writeServerMessage(ctx context.Context, ws *websocket.Conn, set func(*chat.ServerMessage)) error {
+	pbMsg := &chat.ServerMessage{}
+	set(pbMsg)
+
+	b, err := proto.Marshal(pbMsg)
+	if err != nil {
+		return err
+	}
+
+	return ws.Write(ctx, websocket.MessageBinary, b)
 }
 
 // sendSnapcastClientConfig pushes the snapserver connection details a native

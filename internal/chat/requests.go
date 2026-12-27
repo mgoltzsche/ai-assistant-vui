@@ -30,7 +30,22 @@ func (r *Requester) AddUserRequestsToConversation(ctx context.Context, requests 
 		defer close(ch)
 		defer close(feedbackMessages)
 
+		interrupted := false
 		for req := range requests {
+			switch req.Signal {
+			case model.SignalInterrupt:
+				interrupted = true
+				continue
+			case model.SignalMisfire, model.SignalResumed:
+				// The interruption didn't become a command: tell the client
+				// to continue with its retained speech.
+				if interrupted {
+					interrupted = false
+					feedbackMessages <- resumed(conv.RequestCounter())
+				}
+				continue
+			}
+
 			var msg llms.ContentPart
 			if len(req.Text) > 0 {
 				msg = llms.TextPart(req.Text + " ")
@@ -44,22 +59,13 @@ func (r *Requester) AddUserRequestsToConversation(ctx context.Context, requests 
 
 			reqNum := conv.AddUserRequest(msg)
 			req.RequestNum = reqNum
+			interrupted = false
 
 			feedbackMessages <- Event{
 				Role:         model.RoleUser,
 				AudioMessage: req,
 			}
-			feedbackMessages <- Event{
-				Role: model.RoleAssistant,
-				AudioMessage: model.AudioMessage{
-					Message: model.Message{
-						RequestNum: reqNum,
-						Text:       "(acknowledged)",
-						UserOnly:   true,
-					},
-					WaveData: notificationSound,
-				},
-			}
+			feedbackMessages <- notification(reqNum, notificationSound)
 			ch <- ChatCompletionRequest{
 				RequestNum: reqNum,
 			}
@@ -67,6 +73,33 @@ func (r *Requester) AddUserRequestsToConversation(ctx context.Context, requests 
 	}()
 
 	return ch, feedbackMessages
+}
+
+func resumed(requestNum int64) Event {
+	return Event{
+		Role: model.RoleAssistant,
+		AudioMessage: model.AudioMessage{
+			Message: model.Message{
+				Signal:     model.SignalResumed,
+				RequestNum: requestNum,
+				UserOnly:   true,
+			},
+		},
+	}
+}
+
+func notification(requestNum int64, sound []byte) Event {
+	return Event{
+		Role: model.RoleAssistant,
+		AudioMessage: model.AudioMessage{
+			Message: model.Message{
+				RequestNum: requestNum,
+				Text:       "(acknowledged)",
+				UserOnly:   true,
+			},
+			WaveData: sound,
+		},
+	}
 }
 
 func ToAudioMessageStreamWithoutAudioData(requests <-chan model.Message) <-chan model.AudioMessage {
