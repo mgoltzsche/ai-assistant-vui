@@ -9,6 +9,7 @@ import (
 
 	"github.com/mgoltzsche/ai-assistant-vui/internal/chat"
 	"github.com/mgoltzsche/ai-assistant-vui/internal/model"
+	"github.com/mgoltzsche/ai-assistant-vui/internal/soundgen"
 	"github.com/mgoltzsche/ai-assistant-vui/internal/stt"
 	"github.com/mgoltzsche/ai-assistant-vui/internal/tools/mcp"
 	"github.com/mgoltzsche/ai-assistant-vui/internal/tts"
@@ -20,6 +21,14 @@ type AudioMessage = model.AudioMessage
 type Event = model.Event
 
 func AudioPipeline(ctx context.Context, cfg config.Configuration, mcpServers mcp.Servers, input <-chan AudioMessage) (<-chan Event, *model.Conversation, error) {
+	notification := soundgen.Notification{
+		Name:   cfg.Notification.Sound,
+		Volume: cfg.Notification.Volume,
+	}
+	if err := notification.Validate(); err != nil {
+		return nil, nil, err
+	}
+
 	ctx, cancel := context.WithCancel(ctx)
 	go func() {
 		<-ctx.Done()
@@ -48,9 +57,7 @@ func AudioPipeline(ctx context.Context, cfg config.Configuration, mcpServers mcp
 			Client: httpClient,
 		},
 	}
-	requester := &chat.Requester{
-		NotificationSampleRate: 16000,
-	}
+	requester := &chat.Requester{Notification: notification}
 	llmConfig := chat.LLMConfig{
 		ServerURL:  cfg.ServerURL,
 		APIKey:     cfg.APIKey,

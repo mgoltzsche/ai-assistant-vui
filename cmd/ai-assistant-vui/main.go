@@ -39,6 +39,8 @@ func main() {
 	flag.StringVar(&cfg.ChatModel, "chat-model", cfg.ChatModel, "name of the chat model to use")
 	flag.Float64Var(&cfg.Temperature, "temperature", cfg.Temperature, "temperature parameter for the chat LLM")
 	flag.StringVar(&cfg.WakeWord, "wake-word", cfg.WakeWord, "word used to address the assistent (needs to be recognized by whisper)")
+	flag.StringVar(&cfg.Notification.Sound, "notification-sound", cfg.Notification.Sound, "notification sound that acknowledges a recognized request, generated programmatically (e.g. soft-blip, wood-tick, beep, chirp, ding, modern-chime, triangle-instrument, none)")
+	flag.Float64Var(&cfg.Notification.Volume, "notification-volume", cfg.Notification.Volume, "volume of the notification sound between 0 and 1 (0 uses the level the sound was tuned at)")
 	cli.ParseFlagsWithEnvVars(flag.CommandLine, "VUI_")
 
 	if !configFlag.IsSet && err != nil {

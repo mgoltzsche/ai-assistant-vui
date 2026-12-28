@@ -68,7 +68,22 @@ type Configuration struct {
 	MCPServers               map[string]MCPServer `json:"mcpServers,omitempty"`
 	Agents                   []AgentDefinition    `json:"agents,omitempty"`
 	Status                   StatusConfig         `json:"status,omitempty"`
+	Notification             NotificationConfig   `json:"notification,omitempty"`
 	AgentDefinition
+}
+
+// NotificationConfig controls the sound that acknowledges a recognized user request.
+// It is generated programmatically, no audio files are shipped with the application.
+type NotificationConfig struct {
+	// Sound selects the generated tone, e.g. "soft-blip". An empty value uses the default
+	// sound, "none" disables the sound, the request is then only acknowledged in the log.
+	// Options: soft-blip, wood-tick, beep, sine, triangle, square, sawtooth, chirp,
+	// double-beep, ding, modern-chime, triangle-instrument, none.
+	Sound string `json:"sound,omitempty"`
+	// Volume scales the generated sound between 0 and 1 relative to full scale, e.g. 0.5 for
+	// half the level. Unset (or 0) plays the sound at the level it was tuned at, use
+	// "sound: none" to silence the notification.
+	Volume float64 `json:"volume,omitempty"`
 }
 
 // StatusConfig controls the status prefill: a synthetic get_status tool call +

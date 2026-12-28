@@ -13,6 +13,28 @@ ttsModel: voice-en-us-amy-low
 temperature: 0
 wakeWord: Hey Jarvis
 
+# Sound that acknowledges a recognized request. It is generated programmatically, no audio files are needed.
+# Note that a notification delays the response by its own length, so short sounds feel snappier.
+# Available sounds:
+#   wood-tick            short wooden marimba tap (default)
+#   soft-blip            quiet falling blip, barely there
+#   beep                 sine tone at 500Hz
+#   sine                 alias for beep
+#   triangle             triangle wave at 500Hz, softer than the sine beep
+#   square               square wave at 400Hz, 8-bit style
+#   sawtooth             sawtooth wave at 400Hz
+#   chirp                triangle sweep rising from 400Hz to 900Hz
+#   double-beep          two short triangle blips, the second one higher
+#   ding                 triangle tone at 880Hz with a decaying tail
+#   modern-chime         soft two-note marimba chime (G5 then C6), modern assistant style
+#   triangle-instrument  struck steel triangle: inharmonic metallic ring plus the clink of the beater
+#   none                 no sound, requests are then only acknowledged in the log
+notification:
+  sound: wood-tick
+  # Volume between 0 and 1, relative to the level the selected sound was tuned at.
+  # Omit it to play at full level, use "sound: none" to silence the notification.
+  #volume: 0.5
+
 # Injects fresh status (current time) into every request as a synthetic get_status tool call + result,
 # so the model answers time questions without a tool round-trip.
 # Set enabled: false to turn it off.

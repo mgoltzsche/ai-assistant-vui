@@ -3,7 +3,6 @@ package chat
 import (
 	"context"
 	"log/slog"
-	"time"
 
 	"github.com/mgoltzsche/ai-assistant-vui/internal/model"
 	"github.com/mgoltzsche/ai-assistant-vui/internal/soundgen"
@@ -14,14 +13,15 @@ type Event = model.Event
 type Message = model.AudioMessage
 
 type Requester struct {
-	NotificationSampleRate int
+	// Notification is the sound that acknowledges a recognized request.
+	Notification soundgen.Notification
 }
 
 func (r *Requester) AddUserRequestsToConversation(ctx context.Context, requests <-chan Message, conv *model.Conversation) (<-chan ChatCompletionRequest, <-chan Event) {
 	ch := make(chan ChatCompletionRequest, 50)
 	feedbackMessages := make(chan Event, 10)
 
-	notificationSound, err := soundgen.GenerateSound(r.NotificationSampleRate, 500, 300*time.Millisecond)
+	notificationSound, err := r.Notification.Generate()
 	if err != nil {
 		slog.Error("failed to generate notification sound", "err", err.Error())
 	}

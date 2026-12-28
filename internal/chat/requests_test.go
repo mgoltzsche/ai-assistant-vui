@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/mgoltzsche/ai-assistant-vui/internal/model"
+	"github.com/mgoltzsche/ai-assistant-vui/internal/soundgen"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -12,7 +13,7 @@ import (
 func TestTextRequestIsAcknowledgedWithNotification(t *testing.T) {
 	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
 	requests := make(chan Message, 1)
-	requester := &Requester{NotificationSampleRate: 16000}
+	requester := &Requester{}
 
 	completions, feedback := requester.AddUserRequestsToConversation(context.Background(), requests, conv)
 
@@ -36,7 +37,7 @@ func TestTextRequestIsAcknowledgedWithNotification(t *testing.T) {
 func TestAudioRequestIsAcknowledgedWithNotification(t *testing.T) {
 	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
 	requests := make(chan Message, 1)
-	requester := &Requester{NotificationSampleRate: 16000}
+	requester := &Requester{}
 
 	completions, feedback := requester.AddUserRequestsToConversation(context.Background(), requests, conv)
 
@@ -58,10 +59,69 @@ func TestAudioRequestIsAcknowledgedWithNotification(t *testing.T) {
 	assert.Equal(t, int64(2), reqs[0].RequestNum)
 }
 
+func TestNotificationSoundIsSelectedByName(t *testing.T) {
+	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
+	requests := make(chan Message, 1)
+	requester := &Requester{Notification: soundgen.Notification{Name: soundgen.SoundWoodTick}}
+
+	completions, feedback := requester.AddUserRequestsToConversation(context.Background(), requests, conv)
+
+	requests <- Message{Text: "hello"}
+	close(requests)
+
+	events := drainEvents(feedback)
+	require.Len(t, events, 2)
+
+	expected, err := soundgen.Notification{Name: soundgen.SoundWoodTick}.Generate()
+	require.NoError(t, err)
+	assert.Equal(t, expected, events[1].WaveData, "the configured sound should be generated")
+
+	drainRequests(completions)
+}
+
+func TestNotificationVolumeIsApplied(t *testing.T) {
+	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
+	requests := make(chan Message, 1)
+	requester := &Requester{Notification: soundgen.Notification{Name: soundgen.SoundSoftBlip, Volume: 0.5}}
+
+	completions, feedback := requester.AddUserRequestsToConversation(context.Background(), requests, conv)
+
+	requests <- Message{Text: "hello"}
+	close(requests)
+
+	events := drainEvents(feedback)
+	require.Len(t, events, 2)
+
+	full, err := soundgen.Notification{Name: soundgen.SoundSoftBlip}.Generate()
+	require.NoError(t, err)
+	assert.NotEmpty(t, events[1].WaveData)
+	assert.NotEqual(t, full, events[1].WaveData, "the volume setting should change the generated sound")
+
+	drainRequests(completions)
+}
+
+func TestNotificationSoundCanBeDisabled(t *testing.T) {
+	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
+	requests := make(chan Message, 1)
+	requester := &Requester{Notification: soundgen.Notification{Name: soundgen.SoundNone}}
+
+	completions, feedback := requester.AddUserRequestsToConversation(context.Background(), requests, conv)
+
+	requests <- Message{Text: "hello"}
+	close(requests)
+
+	events := drainEvents(feedback)
+	require.Len(t, events, 2, "the request is still acknowledged")
+	assert.Equal(t, "(acknowledged)", events[1].Text)
+	assert.Empty(t, events[1].WaveData, "a disabled notification sound doesn't play audio")
+
+	drainRequests(completions)
+}
+
 func TestInterruptResumesWhenUtteranceIsNotACommand(t *testing.T) {
 	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
 	requests := make(chan Message, 2)
-	requester := &Requester{NotificationSampleRate: 16000}
+	requester := &Requester{}
 
 	completions, feedback := requester.AddUserRequestsToConversation(context.Background(), requests, conv)
 
@@ -79,7 +139,7 @@ func TestInterruptResumesWhenUtteranceIsNotACommand(t *testing.T) {
 func TestInterruptResumesOnMisfire(t *testing.T) {
 	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
 	requests := make(chan Message, 2)
-	requester := &Requester{NotificationSampleRate: 16000}
+	requester := &Requester{}
 
 	completions, feedback := requester.AddUserRequestsToConversation(context.Background(), requests, conv)
 
@@ -96,7 +156,7 @@ func TestInterruptResumesOnMisfire(t *testing.T) {
 func TestResumedWithoutInterruptIsIgnored(t *testing.T) {
 	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
 	requests := make(chan Message, 1)
-	requester := &Requester{NotificationSampleRate: 16000}
+	requester := &Requester{}
 
 	completions, feedback := requester.AddUserRequestsToConversation(context.Background(), requests, conv)
 
@@ -110,7 +170,7 @@ func TestResumedWithoutInterruptIsIgnored(t *testing.T) {
 func TestCommitCancelsPendingInterrupt(t *testing.T) {
 	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
 	requests := make(chan Message, 3)
-	requester := &Requester{NotificationSampleRate: 16000}
+	requester := &Requester{}
 
 	completions, feedback := requester.AddUserRequestsToConversation(context.Background(), requests, conv)
 

@@ -78,6 +78,30 @@ func TestFromFileSizeLimitDefaults(t *testing.T) {
 	})
 }
 
+func TestFromFileNotification(t *testing.T) {
+	t.Run("sound and volume are unset by default", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(path, []byte("serverURL: http://localhost:8080\n"), 0600))
+
+		cfg, err := FromFile(path)
+		require.NoError(t, err)
+
+		assert.Equal(t, "", cfg.Notification.Sound, "an unset sound selects the built-in default")
+		assert.Equal(t, 0.0, cfg.Notification.Volume, "an unset volume uses the level the sound was tuned at")
+	})
+
+	t.Run("sound and volume are read from the config", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(path, []byte("notification:\n  sound: soft-blip\n  volume: 0.4\n"), 0600))
+
+		cfg, err := FromFile(path)
+		require.NoError(t, err)
+
+		assert.Equal(t, "soft-blip", cfg.Notification.Sound)
+		assert.Equal(t, 0.4, cfg.Notification.Volume)
+	})
+}
+
 func TestFromFileStatus(t *testing.T) {
 	t.Run("enabled by default with empty time format when status is unset", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "config.yaml")
