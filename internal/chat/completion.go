@@ -61,13 +61,13 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 				introReqNum := conv.RequestCounter()
 				introMsg := llms.TextParts(llms.ChatMessageTypeHuman, "Hi")
 
-				// The greeting may reference the time of day, so it gets the same
-				// status prefill as a regular request (appended after the "Hi"
-				// message). The get_status tool itself is not registered for the
-				// intro: the greeting is not expected to call tools.
+				// The intro deliberately gets no status prefill: the prefilled
+				// get_status result reads as a pending tool result, so the model
+				// would answer it (reading out the time) instead of delivering the
+				// greeting. The get_status tool is not registered for the intro
+				// either: the greeting is not expected to call tools.
 				introTransient := TransientMessages{
-					Always:  []llms.MessageContent{introMsg},
-					Prefill: c.statusPrefill(),
+					Always: []llms.MessageContent{introMsg},
 				}
 
 				err := c.LLM.ChatCompletion(ctx, introReqNum, introPrompt, nil, conv, introRecorder, introTransient)

@@ -447,6 +447,42 @@ func TestStatusPrefillRecomputedPerRequest(t *testing.T) {
 	assert.Equal(t, "snapshot-2", second, "the status must be recomputed for each request")
 }
 
+// TestIntroHasNoStatusPrefill verifies that the intro greeting request carries
+// no synthetic get_status prefill pair: the prefilled tool result reads as a
+// pending tool result, so the model would answer it (reading out the time)
+// instead of delivering the greeting.
+func TestIntroHasNoStatusPrefill(t *testing.T) {
+	captured := &capturedChatRequests{}
+	llm := LLM{LLMConfig: LLMConfig{
+		ServerURL: "http://localhost:1",
+		APIKey:    "test",
+		HTTPClient: doerFunc(func(req *http.Request) (*http.Response, error) {
+			b, _ := io.ReadAll(req.Body)
+			captured.add(string(b))
+			return sseDeltaResponse("Hello, how can I help you?"), nil
+		}),
+	}}
+	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
+	requests := make(chan ChatCompletionRequest)
+	close(requests)
+
+	completer := &Completer{
+		LLM:          llm,
+		SystemPrompt: "You are a helpful assistant.",
+		IntroPrompt:  "Greet the user.",
+		Status:       &fakeStatusProvider{text: "Current time: 2026-12-20 19:20.", ok: true},
+	}
+	responses, err := completer.Run(context.Background(), requests, conv)
+	require.NoError(t, err)
+	drainResponses(t, responses)
+
+	msgs := captured.fullMessages(t, 0)
+	assert.False(t, endsWithPrefillPair(msgs),
+		"the intro request must not carry the synthetic get_status prefill pair")
+	assert.Empty(t, captured.functionNames(t, 0),
+		"the intro request must not offer any tools")
+}
+
 func TestWarmupCarriesStatusToolDef(t *testing.T) {
 	captured := &capturedChatRequests{}
 	llm := &LLM{LLMConfig: LLMConfig{
