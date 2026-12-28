@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "generate": "node codegen.js"
+    "generate": "node codegen.js",
+    "download-models": "node scripts/download-models.mjs"
   },
   "devDependencies": {
     "protobufjs-cli": "^2.7.1",
@@ -15,6 +16,7 @@
     "vite-plugin-static-copy": "^4.1.1"
   },
   "dependencies": {
-    "@ricky0123/vad-web": "^0.0.31"
+    "@ricky0123/vad-web": "^0.0.31",
+    "openwakeword-web": "^0.1.0"
   }
 }

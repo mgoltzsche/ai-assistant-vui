@@ -11,7 +11,7 @@ ttsModel: voice-en-us-amy-low
 # voices for qwen3-tts-cpp-customvoice: serena, vivian, uncle_fu, ryan, aiden, ono_anna, sohee, eric, dylan
 #ttsVoice: serena
 temperature: 0
-wakeWord: Computer
+wakeWord: Hey Jarvis
 
 # Injects fresh status (current time) into every request as a synthetic get_status tool call + result,
 # so the model answers time questions without a tool round-trip.
@@ -28,7 +28,7 @@ introPrompt: Initially, start the conversation by asking the user how you can he
 prompt:
 - &basePrompt |
   You are a helpful assistant.
-  Your name is {wakeWord}.
+  The user addresses you by saying "{wakeWord}".
   You are interacting with the user via STT and TTS technology: your response is only read aloud. Always respond in plain text that can be spoken verbatim. Never use emoji, emoticons or Markdown.
   The current time is provided automatically as a 'get_status' tool result before your first answer. Never call 'get_status' to answer a question about the time, call it only when you need the time after using another tool.
 

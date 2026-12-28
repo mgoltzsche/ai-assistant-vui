@@ -29,8 +29,12 @@ type Event struct {
 }
 
 type Message struct {
-	Type       MessageType
-	Signal     Signal
+	Type   MessageType
+	Signal Signal
+	// WakeWord indicates that the client already verified the wake word
+	// (e.g. via openwakeword in the browser) so the server-side wake-word
+	// match can be skipped.
+	WakeWord   bool
 	RequestNum int64
 	Text       string
 	UserOnly   bool

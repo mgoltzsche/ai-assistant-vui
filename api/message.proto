@@ -40,9 +40,10 @@ message ServerMessage {
 }
 
 message Utterance {
-  Role   role  = 1;
-  string text  = 2;
-  bytes  audio = 3;
+  Role   role      = 1;
+  string text      = 2;
+  bytes  audio     = 3;
+  bool   wake_word = 4; // client -> server: the wake word was detected client-side (e.g. openwakeword), no server-side wake-word match required
 }
 
 // Config for a native snapclient: only connection details. Snapcast-specific

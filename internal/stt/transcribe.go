@@ -40,7 +40,8 @@ func (t *Transcriber) Transcribe(ctx context.Context, input <-chan AudioMessage)
 				continue
 			}
 			ch <- model.Message{
-				Text: txt,
+				Text:     txt,
+				WakeWord: msg.WakeWord,
 			}
 		}
 	}()

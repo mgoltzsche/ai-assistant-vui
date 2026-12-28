@@ -21,7 +21,7 @@ build-server: generate ## Build the web API server container.
 	docker build --rm -t $(SERVER_IMAGE) -f Dockerfile-server .
 
 build-webui: ui/node_modules ## (Re)build the web UI only.
-	cd ui && npm run generate && npm run build
+	cd ui && npm run generate && npm run download-models && npm run build
 
 ui/node_modules:
 	cd ui && npm install

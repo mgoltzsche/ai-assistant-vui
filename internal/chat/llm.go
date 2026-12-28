@@ -391,8 +391,19 @@ func (c *LLM) emitResponseChunk(chunk string, reqNum int64, ch ResponseSink) {
 	ch.Send(ResponseChunk{
 		Type:       model.MessageTypeChunk,
 		RequestNum: reqNum,
-		Text:       strings.TrimPrefix(chunk, c.StripResponsePrefix),
+		Text:       trimResponsePrefix(chunk, c.StripResponsePrefix),
 	})
+}
+
+// trimResponsePrefix removes the assistant's echoed name prefix (e.g. "Jarvis:")
+// from a response chunk. Matching is case-insensitive because the model tends to
+// capitalize the name freely.
+func trimResponsePrefix(chunk, prefix string) string {
+	if prefix == "" || len(chunk) < len(prefix) || !strings.EqualFold(chunk[:len(prefix)], prefix) {
+		return chunk
+	}
+
+	return strings.TrimLeft(chunk[len(prefix):], " ")
 }
 
 type reconcileError struct {

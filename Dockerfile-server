@@ -20,6 +20,7 @@ RUN npm ci --ignore-scripts
 COPY api /api
 RUN npm run generate
 COPY ui /ui
+RUN npm run download-models
 RUN npm run build
 
 

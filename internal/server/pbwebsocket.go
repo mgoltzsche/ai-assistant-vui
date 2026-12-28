@@ -72,7 +72,10 @@ func readWebsocketMessages(ctx context.Context, ws *websocket.Conn, out channel.
 			slog.Debug("received utterance", "audio", len(u.GetAudio()), "text", u.GetText())
 			out.Publish(model.AudioMessage{
 				WaveData: u.GetAudio(),
-				Message:  model.Message{Text: u.GetText()},
+				Message: model.Message{
+					Text:     u.GetText(),
+					WakeWord: u.GetWakeWord(),
+				},
 			})
 		case chat.ClientMessage_Interrupt_case:
 			out.Publish(model.AudioMessage{Message: model.Message{Signal: model.SignalInterrupt}})

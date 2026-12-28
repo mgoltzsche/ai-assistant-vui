@@ -6,3 +6,4 @@
 !/internal/generated/docs.go
 
 /data
+/ui/public/models/

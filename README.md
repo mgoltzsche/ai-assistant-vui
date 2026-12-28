@@ -13,7 +13,8 @@ It comes in two flavours:
 For voice activity detection (VAD) [silero-vad](https://github.com/snakers4/silero-vad) is built into the client.
 For chat completion, speech-to-text (STT) and text-to-speech (TTS) capabilities the OpenAI API-compatible server is used.
 In order to detect whether the AI assistant is addressed, a wake word can be configured.
-Though, wake word support is implemented by matching the STT (whisper) output string against the wake word, requiring all voice communication to be STT processed, at least for now.
+The web app detects the wake word locally in the browser via [openWakeWord](https://github.com/dscripka/openWakeWord) (using its [browser port](https://www.npmjs.com/package/openwakeword-web)), so the assistant gets interrupted the moment the wake word is spoken, without waiting for speech recognition.
+Other clients (e.g. the terminal app) fall back to matching the STT (whisper) output string against the wake word, which requires the voice communication to be STT-processed.
 
 ## Motivation
 
@@ -101,8 +102,12 @@ You will likely have to replace the values of `INPUT_DEVICE` and `OUTPUT_DEVICE`
 You may not be able to use an audio device when another program (e.g. your browser) is already using it.
 In that case, please close other programs, wait a few seconds and then re-run the VUI.
 
-You need to mention the configured wake word (defaults to "Computer") with each request to the AI assistant.
-For instance you can ask "Computer, what's the capital of Germany?"
+You need to mention the configured wake word (defaults to "Hey Jarvis") with each request to the AI assistant.
+For instance you can ask "Hey Jarvis, what's the capital of Germany?"
+
+The web app runs wake word detection in the browser using the pre-trained [openWakeWord models](https://github.com/dscripka/openWakeWord) (`hey_jarvis` by default).
+The model files are downloaded into `ui/public/models/` during the web UI build (`npm run download-models` in the [`ui/`](./ui) directory).
+To use a different or [self-trained](https://github.com/dscripka/openWakeWord/blob/main/docs/custom_verifier_models.md) wake word model, drop its `.onnx` file into `ui/public/models/`, add it to `WAKE_WORD_MODELS` in [`ui/src/wakeword.js`](./ui/src/wakeword.js) and set the `wakeWord` in [`config.yaml`](./config.yaml) accordingly.
 
 ## Implementation details
 
@@ -113,7 +118,8 @@ Schematic sequence diagram:
 
 ## Limitations
 
-* The wake word must be recognized by the whisper model - this could be improved potentially using a specialized wake word model.
+* The terminal app has no client-side wake word detection: its wake word must be recognized by the whisper model.
+* The web app's browser wake word detection only knows the pre-trained openWakeWord phrases (e.g. "hey jarvis") unless you train and configure a custom model.
 * Context size and storage:
   * To keep the context size minimal and speed up inference, only the last user request corresponding AI response and tool results are kept within the chat history - otherwise the context size is quickly exceeded.
 * Due to a LocalAI LLM bug function calls are often repeated infinitely - this is detected and prevented by re-requesting chat completion without the function in that case, increasing the response latency, though.
@@ -125,7 +131,7 @@ Schematic sequence diagram:
 * Context size and storage:
   * Chat history retention: Detect when the maximum context size would be exceeded and delete old messages only in that case, starting with the first user request and assistant response.
   * Add Retrieval-Augmented Generation (RAG) support to kind of support an infinite context size: write the chat history (and other personal information) into a vector database, query it for every user request to find related information and add it to the message history before sending it to the chat completion endpoint.
-* Add a wake word engine in order to save energy/STT API requests.
+* Add client-side wake word detection to the terminal app (the web app already has it).
 * Authentication via voice recognition to make the assistant aware of who is talking and to protect against other people commanding the assistant.
 
 ## Credits

@@ -19,6 +19,11 @@ export default defineConfig({
           rename: { stripBase: true }
         },
         {
+          src: 'node_modules/openwakeword-web/src/mic-worklet.js',
+          dest: './',
+          rename: { stripBase: true }
+        },
+        {
           src: 'node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded*.mjs',
           dest: './',
           rename: { stripBase: true }

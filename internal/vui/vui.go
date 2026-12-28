@@ -62,7 +62,7 @@ func AudioPipeline(ctx context.Context, cfg config.Configuration, mcpServers mcp
 		Temperature:         cfg.Temperature,
 		FrequencyPenalty:    1.5,
 		MaxTokens:           cfg.MaxCompletionTokens,
-		StripResponsePrefix: fmt.Sprintf("%s:", wakewordFilter.WakeWord),
+		StripResponsePrefix: assistantName(wakewordFilter.WakeWord) + ":",
 		MaxTurns:            5,
 	}
 

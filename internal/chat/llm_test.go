@@ -66,3 +66,24 @@ func TestChatCompletionTrimsOnContextOverflow(t *testing.T) {
 	assert.Equal(t, int32(2), atomic.LoadInt32(&calls), "expected one trim-and-retry attempt before giving up")
 	assert.Len(t, conv.State().Messages, 1)
 }
+
+func TestTrimResponsePrefix(t *testing.T) {
+	tests := []struct {
+		name     string
+		chunk    string
+		prefix   string
+		expected string
+	}{
+		{name: "strips name prefix", chunk: "Jarvis: Sure.", prefix: "Jarvis:", expected: "Sure."},
+		{name: "case-insensitive", chunk: "jarvis: Sure.", prefix: "Jarvis:", expected: "Sure."},
+		{name: "keeps other text", chunk: "Sure, Jarvis.", prefix: "Jarvis:", expected: "Sure, Jarvis."},
+		{name: "keeps shorter chunk", chunk: "Jar", prefix: "Jarvis:", expected: "Jar"},
+		{name: "empty prefix keeps chunk", chunk: "Sure.", prefix: "", expected: "Sure."},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.expected, trimResponsePrefix(tt.chunk, tt.prefix))
+		})
+	}
+}
