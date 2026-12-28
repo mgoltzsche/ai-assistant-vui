@@ -58,12 +58,11 @@ func AudioPipeline(ctx context.Context, cfg config.Configuration, mcpServers mcp
 		HTTPClient: httpClient,
 	}
 	llm := chat.LLM{
-		LLMConfig:           llmConfig,
-		Temperature:         cfg.Temperature,
-		FrequencyPenalty:    1.5,
-		MaxTokens:           cfg.MaxCompletionTokens,
-		StripResponsePrefix: assistantName(wakewordFilter.WakeWord) + ":",
-		MaxTurns:            5,
+		LLMConfig:        llmConfig,
+		Temperature:      cfg.Temperature,
+		FrequencyPenalty: 1.5,
+		MaxTokens:        cfg.MaxCompletionTokens,
+		MaxTurns:         5,
 	}
 
 	// Build the status provider that injects fresh status (currently the current
@@ -107,6 +106,7 @@ func AudioPipeline(ctx context.Context, cfg config.Configuration, mcpServers mcp
 		Tools:        tools,
 		SystemPrompt: systemPrompt,
 		IntroPrompt:  renderPromptTemplate(cfg.IntroPrompt, cfg.WakeWord),
+		WakeWord:     cfg.WakeWord,
 		StatusPrompt: statusPrompt,
 		Agents:       agents,
 		Status:       statusProvider,

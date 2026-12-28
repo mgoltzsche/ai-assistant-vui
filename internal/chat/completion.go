@@ -10,6 +10,7 @@ import (
 	"github.com/mgoltzsche/ai-assistant-vui/internal/model"
 	"github.com/mgoltzsche/ai-assistant-vui/internal/textutil"
 	"github.com/mgoltzsche/ai-assistant-vui/internal/tools"
+	"github.com/mgoltzsche/ai-assistant-vui/internal/wakeword"
 	"github.com/tmc/langchaingo/llms"
 )
 
@@ -24,6 +25,9 @@ type Completer struct {
 	IntroPrompt  string
 	Tools        tools.ToolProvider
 	Agents       []Agent
+	// WakeWord is removed from the start of each assistant response: models
+	// tend to echo it back, e.g. answering with "Hey Jarvis! Sure."
+	WakeWord string
 
 	// Status provides the per-request status snapshot that is injected into
 	// every LLM request as a synthetic get_status tool call + result and backs
@@ -42,7 +46,7 @@ type Completer struct {
 
 func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionRequest, conv *model.Conversation) (<-chan ResponseChunk, error) {
 	ch := make(chan ResponseChunk, 50)
-	recorder := &responseRecorder{output: ch, conv: conv}
+	recorder := &responseRecorder{output: ch, conv: conv, wakeWord: c.WakeWord}
 
 	go func() {
 		defer close(ch)
@@ -64,7 +68,7 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 				// The intro runs concurrently to the first real user request, so it uses
 				// its own recorder to keep its sentence collection separate.
 				// The greeting is streamed to the user but not recorded in the conversation.
-				introRecorder := &responseRecorder{output: ch, conv: conv, noRecord: true}
+				introRecorder := &responseRecorder{output: ch, conv: conv, noRecord: true, wakeWord: c.WakeWord}
 
 				introPrompt := fmt.Sprintf("%s\n%s", c.SystemPrompt, c.IntroPrompt)
 				// The intro is not a real user request: the "Hi" message is only added to the
@@ -230,9 +234,19 @@ type responseRecorder struct {
 	conv      *model.Conversation
 	noRecord  bool
 	collector SentenceCollector
+	// wakeWord is stripped from the start of the first sentence of each
+	// response, see Send.
+	wakeWord       string
+	lastRequestNum int64
+	firstSentence  bool
 }
 
 func (r *responseRecorder) Send(chunk ResponseChunk) {
+	if chunk.RequestNum != r.lastRequestNum {
+		r.lastRequestNum = chunk.RequestNum
+		r.firstSentence = true
+	}
+
 	switch chunk.Type {
 	case model.MessageTypeChunk:
 		if chunk.UserOnly {
@@ -243,6 +257,14 @@ func (r *responseRecorder) Send(chunk ResponseChunk) {
 	case model.MessageTypeEnd:
 		// Collect chunks into sentences
 		for sentence := r.collector.Add(chunk); sentence != ""; sentence = r.collector.Next() {
+			if r.wakeWord != "" && r.firstSentence {
+				// Remove an echoed wake-word prefix (e.g. "Hey Jarvis!") from the
+				// start of the response. Only the first sentence is checked: later
+				// sentences may mention the wake word legitimately, e.g. the intro
+				// explaining how the user can address the assistant.
+				sentence = wakeword.Strip(sentence, r.wakeWord, true)
+				r.firstSentence = false
+			}
 			// Strip emoji from complete sentences (not from the raw chunks which
 			// may split multi-byte emoji) before recording, so the conversation
 			// history stays clean and doesn't prime the model to use emoji, and

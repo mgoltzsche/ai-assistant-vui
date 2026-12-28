@@ -97,6 +97,77 @@ func TestResponseRecorderStripsEmoji(t *testing.T) {
 	assert.Equal(t, model.MessageTypeEnd, forwarded[1].Type)
 }
 
+// TestResponseRecorderStripsWakeWordEcho verifies that a wake-word echo at the
+// start of a response is removed while later mentions are kept: the assistant
+// may legitimately mention the wake word, e.g. when explaining how to address it.
+func TestResponseRecorderStripsWakeWordEcho(t *testing.T) {
+	tests := []struct {
+		name     string
+		chunks   []string
+		expected string
+	}{
+		{name: "echo prefix", chunks: []string{"Hey Jarvis! Sure."}, expected: "Sure."},
+		{name: "echo with STT punctuation", chunks: []string{"Hey, Jarvis! Sure."}, expected: "Sure."},
+		{name: "name prefix echo", chunks: []string{"Jarvis: Sure."}, expected: "Sure."},
+		{name: "echo split across chunks", chunks: []string{"Hey", " Jarvis!", " Sure."}, expected: "Sure."},
+		{name: "echo-only first sentence is dropped", chunks: []string{"Hey Jarvis!", " Sure."}, expected: "Sure."},
+		{name: "later mentions are kept", chunks: []string{"Hi! Just say Hey Jarvis to address me."}, expected: "Hi! Just say Hey Jarvis to address me."},
+		{name: "no echo", chunks: []string{"It is seven pm."}, expected: "It is seven pm."},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			conv := model.NewConversation(1, 0, model.ToolResultLimits{})
+			reqNum := conv.AddUserRequest(llms.TextPart("hello"))
+			out := make(chan ResponseChunk, 10)
+			recorder := &responseRecorder{output: out, conv: conv, wakeWord: "hey jarvis"}
+
+			for _, chunk := range tt.chunks {
+				recorder.Send(ResponseChunk{Type: model.MessageTypeChunk, RequestNum: reqNum, Text: chunk})
+			}
+			recorder.Send(ResponseChunk{Type: model.MessageTypeEnd, RequestNum: reqNum})
+
+			var joined strings.Builder
+			for _, chunk := range drainChunks(out) {
+				if chunk.Type == model.MessageTypeChunk {
+					joined.WriteString(chunk.Text)
+				}
+			}
+			assert.Equal(t, tt.expected, joined.String())
+
+			for _, msg := range conv.State().Messages {
+				if msg.Role == llms.ChatMessageTypeAI {
+					assert.NotContains(t, model.FormatMessage(msg), "Hey Jarvis!", "the echo must not be recorded in the conversation")
+				}
+			}
+		})
+	}
+}
+
+// TestResponseRecorderStripsEchoOfEachResponse verifies that the echo of every
+// response is stripped, not just the one of the first response.
+func TestResponseRecorderStripsEchoOfEachResponse(t *testing.T) {
+	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
+	reqNum := conv.AddUserRequest(llms.TextPart("first"))
+	out := make(chan ResponseChunk, 10)
+	recorder := &responseRecorder{output: out, conv: conv, wakeWord: "hey jarvis"}
+
+	recorder.Send(ResponseChunk{Type: model.MessageTypeChunk, RequestNum: reqNum, Text: "Hey Jarvis! One."})
+	recorder.Send(ResponseChunk{Type: model.MessageTypeEnd, RequestNum: reqNum})
+
+	reqNum = conv.AddUserRequest(llms.TextPart("second"))
+	recorder.Send(ResponseChunk{Type: model.MessageTypeChunk, RequestNum: reqNum, Text: "Jarvis: Two."})
+	recorder.Send(ResponseChunk{Type: model.MessageTypeEnd, RequestNum: reqNum})
+
+	var texts []string
+	for _, chunk := range drainChunks(out) {
+		if chunk.Type == model.MessageTypeChunk {
+			texts = append(texts, chunk.Text)
+		}
+	}
+	assert.Equal(t, []string{"One.", "Two."}, texts)
+}
+
 // TestResponseRecorderKeepsSentenceSeparators guards against trimming the
 // whitespace that separates the emitted sentences: the sentence splitters
 // re-join the chunks they receive, so trimming them runs sentences together.
