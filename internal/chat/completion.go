@@ -29,6 +29,15 @@ type Completer struct {
 	// every LLM request as a synthetic get_status tool call + result and backs
 	// the get_status tool. When nil the status prefill is disabled.
 	Status StatusProvider
+
+	// StatusPrompt is an instruction about the status prefill, e.g. that the
+	// model must not call get_status for time questions because the status is
+	// already provided. It is appended to the system prompt of real user
+	// requests only once the intro greeting completed: the intro itself gets
+	// no prefill, so promising it there would contradict the intro request.
+	// It is never appended when no status provider is configured, so the
+	// promise can't exist without the prefill it describes.
+	StatusPrompt string
 }
 
 func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionRequest, conv *model.Conversation) (<-chan ResponseChunk, error) {
@@ -37,6 +46,11 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 
 	go func() {
 		defer close(ch)
+
+		// Closed once the intro request is done, whether it was generated,
+		// interrupted or there was no intro at all. Real user requests append
+		// StatusPrompt to the system prompt only after it is closed.
+		introDone := make(chan struct{})
 
 		if c.IntroPrompt != "" {
 			wg := &sync.WaitGroup{}
@@ -71,6 +85,11 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 				}
 
 				err := c.LLM.ChatCompletion(ctx, introReqNum, introPrompt, nil, conv, introRecorder, introTransient)
+				// The intro request is over (generated or interrupted): real user
+				// requests may reference the status prefill from now on, see
+				// StatusPrompt. Closed before the end marker so it is reliably
+				// closed once the intro's output has been emitted.
+				close(introDone)
 				if err != nil {
 					slog.Error("failed to generate greeting", "err", err)
 				}
@@ -90,7 +109,9 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 				}
 			}()
 		} else {
-			// Nothing to greet with: clients may release interruptions right away.
+			// Nothing to greet with: clients may release interruptions right away
+			// and requests may reference the status prefill right away.
+			close(introDone)
 			ch <- ResponseChunk{
 				Signal:     model.SignalIntroComplete,
 				RequestNum: conv.RequestCounter(),
@@ -125,7 +146,19 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 			// follow a real tool call, see TransientMessages.
 			statusPrefill := c.statusPrefill()
 
-			err = c.LLM.ChatCompletion(ctx, req.RequestNum, c.SystemPrompt, toolDefs, conv, recorder, TransientMessages{Prefill: statusPrefill})
+			// The status prefill is only promised to the model once the intro
+			// completed: the intro request itself gets no prefill, so the
+			// instruction must not be part of its system prompt.
+			systemPrompt := c.SystemPrompt
+			if c.Status != nil && c.StatusPrompt != "" {
+				select {
+				case <-introDone:
+					systemPrompt += "\n" + c.StatusPrompt
+				default:
+				}
+			}
+
+			err = c.LLM.ChatCompletion(ctx, req.RequestNum, systemPrompt, toolDefs, conv, recorder, TransientMessages{Prefill: statusPrefill})
 			if err != nil {
 				slog.Error("chat completion failed", "err", err)
 
@@ -143,12 +176,13 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 				RequestNum: req.RequestNum,
 			})
 
-			// Warm up the cache for the compacted state with the same tool defs as the
-			// real request, otherwise the warmup defeats its own cache. The status
-			// prefill is left out: it follows the user request, which the warmup cannot
-			// know in advance, so it would never be part of a warmed prefix.
+			// Warm up the cache for the compacted state with the same tool defs and
+			// system prompt as the real request, otherwise the warmup defeats its own
+			// cache. The status prefill is left out: it follows the user request,
+			// which the warmup cannot know in advance, so it would never be part of a
+			// warmed prefix.
 			err = c.Compaction.RunCompaction(ctx, conv, func(ctx context.Context, warmupConv *model.Conversation) error {
-				return c.LLM.WarmupChatCompletion(ctx, req.RequestNum, c.SystemPrompt, toolDefs, warmupConv)
+				return c.LLM.WarmupChatCompletion(ctx, req.RequestNum, systemPrompt, toolDefs, warmupConv)
 			})
 			if err != nil {
 				slog.Error("conversation compaction failed", "err", err)

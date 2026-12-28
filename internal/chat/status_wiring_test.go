@@ -125,6 +125,37 @@ func prefillStatusText(msgs []capturedMsg) (string, bool) {
 	return tool.textContent(), true
 }
 
+// systemPrompts returns the system message contents of all captured streaming
+// requests, in order. Non-streaming requests (e.g. conversation compaction)
+// are skipped.
+func (c *capturedChatRequests) systemPrompts(t *testing.T) []string {
+	t.Helper()
+
+	c.mutex.Lock()
+	bodies := make([]string, len(c.bodies))
+	copy(bodies, c.bodies)
+	c.mutex.Unlock()
+
+	prompts := make([]string, 0, len(bodies))
+	for _, body := range bodies {
+		if !strings.Contains(body, `"stream":true`) {
+			continue
+		}
+		var req struct {
+			Messages []capturedMsg `json:"messages"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(body), &req))
+		prompt := ""
+		for _, m := range req.Messages {
+			if m.Role == "system" {
+				prompt = m.textContent()
+			}
+		}
+		prompts = append(prompts, prompt)
+	}
+	return prompts
+}
+
 // endsWithPrefillPair reports whether the given messages end with the synthetic
 // get_status prefill pair (assistant tool_call + tool result).
 func endsWithPrefillPair(msgs []capturedMsg) bool {
@@ -481,6 +512,135 @@ func TestIntroHasNoStatusPrefill(t *testing.T) {
 		"the intro request must not carry the synthetic get_status prefill pair")
 	assert.Empty(t, captured.functionNames(t, 0),
 		"the intro request must not offer any tools")
+}
+
+// TestStatusPromptAppendedAfterIntro verifies that the status prompt
+// instruction is not part of the intro request's system prompt - the intro
+// gets no prefill, so the promise would contradict it - but is appended to the
+// system prompt of real user requests once the intro completed.
+func TestStatusPromptAppendedAfterIntro(t *testing.T) {
+	const statusInstruction = "Never call get_status for time questions."
+	captured := &capturedChatRequests{}
+	llm := LLM{LLMConfig: LLMConfig{
+		ServerURL: "http://localhost:1",
+		APIKey:    "test",
+		HTTPClient: doerFunc(func(req *http.Request) (*http.Response, error) {
+			b, _ := io.ReadAll(req.Body)
+			captured.add(string(b))
+			return sseDeltaResponse("Hello, how can I help you?"), nil
+		}),
+	}}
+	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
+	requests := make(chan ChatCompletionRequest, 1)
+
+	completer := &Completer{
+		LLM:          llm,
+		Compaction:   &ConversationCompaction{LLMConfig: llm.LLMConfig},
+		SystemPrompt: "You are a helpful assistant.",
+		IntroPrompt:  "Greet the user.",
+		StatusPrompt: statusInstruction,
+		Tools:        tools.Noop(),
+		Status:       &fakeStatusProvider{text: "Current time: 2026-12-20 19:20.", ok: true},
+	}
+	responses, err := completer.Run(context.Background(), requests, conv)
+	require.NoError(t, err)
+
+	// Send the real request only after the intro completed.
+	sent := false
+	for chunk := range responses {
+		if !sent && chunk.Signal == model.SignalIntroComplete {
+			sent = true
+			reqNum := conv.AddUserRequest(llms.TextPart("what time is it?"))
+			requests <- ChatCompletionRequest{RequestNum: reqNum}
+			close(requests)
+		}
+	}
+	require.True(t, sent, "the intro must complete before the real request is sent")
+
+	prompts := captured.systemPrompts(t)
+	require.Len(t, prompts, 2)
+	assert.Contains(t, prompts[0], "Greet the user.")
+	assert.NotContains(t, prompts[0], statusInstruction,
+		"the intro request must not carry the status prompt: the intro gets no prefill")
+	assert.Contains(t, prompts[1], "You are a helpful assistant.")
+	assert.Contains(t, prompts[1], statusInstruction,
+		"requests after the intro must carry the status prompt")
+}
+
+// TestStatusPromptWithoutIntro verifies that real requests carry the status
+// prompt right away when there is no intro to wait for.
+func TestStatusPromptWithoutIntro(t *testing.T) {
+	const statusInstruction = "Never call get_status for time questions."
+	captured := &capturedChatRequests{}
+	llm := LLM{LLMConfig: LLMConfig{
+		ServerURL: "http://localhost:1",
+		APIKey:    "test",
+		HTTPClient: doerFunc(func(req *http.Request) (*http.Response, error) {
+			b, _ := io.ReadAll(req.Body)
+			captured.add(string(b))
+			return sseDeltaResponse("It is seven pm."), nil
+		}),
+	}}
+	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
+	requests := make(chan ChatCompletionRequest, 1)
+	reqNum := conv.AddUserRequest(llms.TextPart("what time is it?"))
+	requests <- ChatCompletionRequest{RequestNum: reqNum}
+	close(requests)
+
+	completer := &Completer{
+		LLM:          llm,
+		Compaction:   &ConversationCompaction{LLMConfig: llm.LLMConfig},
+		SystemPrompt: "sys",
+		StatusPrompt: statusInstruction,
+		Tools:        tools.Noop(),
+		Status:       &fakeStatusProvider{text: "Current time: 2026-12-20 19:20.", ok: true},
+	}
+	responses, err := completer.Run(context.Background(), requests, conv)
+	require.NoError(t, err)
+	drainResponses(t, responses)
+
+	prompts := captured.systemPrompts(t)
+	require.NotEmpty(t, prompts)
+	assert.Contains(t, prompts[0], statusInstruction,
+		"without an intro the first request must already carry the status prompt")
+}
+
+// TestStatusPromptWithoutStatusProvider verifies that the status prompt is
+// never appended when no status provider is configured: the instruction
+// describes the prefill, so it must not exist without it.
+func TestStatusPromptWithoutStatusProvider(t *testing.T) {
+	const statusInstruction = "Never call get_status for time questions."
+	captured := &capturedChatRequests{}
+	llm := LLM{LLMConfig: LLMConfig{
+		ServerURL: "http://localhost:1",
+		APIKey:    "test",
+		HTTPClient: doerFunc(func(req *http.Request) (*http.Response, error) {
+			b, _ := io.ReadAll(req.Body)
+			captured.add(string(b))
+			return sseDeltaResponse("Done."), nil
+		}),
+	}}
+	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
+	requests := make(chan ChatCompletionRequest, 1)
+	reqNum := conv.AddUserRequest(llms.TextPart("hello"))
+	requests <- ChatCompletionRequest{RequestNum: reqNum}
+	close(requests)
+
+	completer := &Completer{
+		LLM:          llm,
+		Compaction:   &ConversationCompaction{LLMConfig: llm.LLMConfig},
+		SystemPrompt: "sys",
+		StatusPrompt: statusInstruction,
+		Tools:        tools.Noop(),
+	}
+	responses, err := completer.Run(context.Background(), requests, conv)
+	require.NoError(t, err)
+	drainResponses(t, responses)
+
+	prompts := captured.systemPrompts(t)
+	require.NotEmpty(t, prompts)
+	assert.NotContains(t, prompts[0], statusInstruction,
+		"without a status provider there is no prefill, so the instruction must be omitted")
 }
 
 func TestWarmupCarriesStatusToolDef(t *testing.T) {

@@ -76,6 +76,12 @@ type Configuration struct {
 // (currently the current time) without paying a tool round-trip.
 type StatusConfig struct {
 	Enabled bool `json:"enabled,omitempty"`
+	// Prompt is an instruction about the status prefill, e.g. that the model
+	// should not call get_status for time questions because the status is
+	// already provided. It is appended to the system prompt only after the
+	// intro greeting completed: the intro itself gets no prefill, so
+	// promising it there would contradict the intro request. Empty disables it.
+	Prompt string `json:"prompt,omitempty"`
 	// TimeFormat is a Go time layout (see time.Format) used to render the
 	// current time, e.g. "3:04 PM on Monday, January 2, 2006". Empty uses the
 	// built-in speakable default (chat.DefaultTimeFormat).

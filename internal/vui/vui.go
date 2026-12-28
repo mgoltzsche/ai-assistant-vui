@@ -69,11 +69,15 @@ func AudioPipeline(ctx context.Context, cfg config.Configuration, mcpServers mcp
 	// Build the status provider that injects fresh status (currently the current
 	// time) into every request. New statuses are added by passing more providers
 	// to chat.NewStatusProvider.
+	// The status prompt instruction is only wired together with a status
+	// provider: it describes the prefill, so it must never appear without it.
 	var statusProvider chat.StatusProvider
+	var statusPrompt string
 	if cfg.Status.Enabled {
 		timeProvider := chat.NewTimeStatusProvider()
 		timeProvider.Format = cfg.Status.TimeFormat
 		statusProvider = chat.NewStatusProvider(timeProvider)
+		statusPrompt = renderPromptTemplate(cfg.Status.Prompt, cfg.WakeWord)
 	}
 
 	agents := make([]chat.Agent, len(cfg.Agents))
@@ -103,6 +107,7 @@ func AudioPipeline(ctx context.Context, cfg config.Configuration, mcpServers mcp
 		Tools:        tools,
 		SystemPrompt: systemPrompt,
 		IntroPrompt:  renderPromptTemplate(cfg.IntroPrompt, cfg.WakeWord),
+		StatusPrompt: statusPrompt,
 		Agents:       agents,
 		Status:       statusProvider,
 	}

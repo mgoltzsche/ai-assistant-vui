@@ -18,6 +18,11 @@ wakeWord: Hey Jarvis
 # Set enabled: false to turn it off.
 status:
   enabled: true
+  # Instruction about the status prefill. It is appended to the system prompt only for
+  # requests after the intro greeting completed: the intro gets no prefill, so promising
+  # it there would contradict the intro request (the model would answer the pending
+  # "tool result" instead of greeting). Empty omits the instruction.
+  prompt: The current time is provided automatically as a 'get_status' tool result before your first answer. Never call 'get_status' to answer a question about the time, call it only when you need the time after using another tool.
   # Go time layout for the spoken time (see time.Format). Empty uses a speakable
   # default ("3:04 PM on Monday, January 2, 2006" -> "7:20 PM on Sunday, December 20, 2026").
   # Examples: "15:04 on Monday, 2 January 2006" (24h) or "3:04 PM" (time only) or "02.01.2006, 15:04 'Uhr'" (german).
@@ -30,7 +35,6 @@ prompt:
   You are a helpful assistant.
   The user addresses you by saying "{wakeWord}".
   You are interacting with the user via STT and TTS technology: your response is only read aloud. Always respond in plain text that can be spoken verbatim. Never use emoji, emoticons or Markdown.
-  The current time is provided automatically as a 'get_status' tool result before your first answer. Never call 'get_status' to answer a question about the time, call it only when you need the time after using another tool.
 
 #You must speak to the user using the 'say' function. Before and after calling any other function, call the 'say' function to tell the user what you're doing!
 #In case the user asks you to use an external tool, confirm the action by saying e.g. 'Okay.'.
