@@ -91,11 +91,32 @@ func readWebsocketMessages(ctx context.Context, ws *websocket.Conn, out channel.
 	}
 }
 
-func streamAgentEvents(ctx context.Context, c channel.Subscriber, ws *websocket.Conn) error {
+func streamAgentEvents(ctx context.Context, c *channel.Channel, ws *websocket.Conn) error {
 	s := c.Subscribe(ctx)
 	defer s.Stop()
 
+	sendIntroComplete := func() error {
+		return writeServerMessage(ctx, ws, func(m *chat.ServerMessage) { m.SetIntroComplete(&chat.IntroComplete{}) })
+	}
+
+	if c.IntroDone() {
+		// The intro passed before this client subscribed (e.g. a page reload
+		// after startup): tell it right away so it doesn't hold back
+		// interruptions for an intro that already went by.
+		if err := sendIntroComplete(); err != nil {
+			return err
+		}
+	}
+
 	for msg := range s.ResultChan() {
+		if msg.Signal == model.SignalIntroComplete {
+			// The intro has been spoken: clients may allow interruptions now.
+			if err := sendIntroComplete(); err != nil {
+				return err
+			}
+			continue
+		}
+
 		if msg.Signal == model.SignalResumed {
 			// The interruption didn't become a command: the client continues
 			// with its retained speech.

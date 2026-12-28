@@ -36,7 +36,13 @@ message ServerMessage {
     SnapcastClientConfig snapcast_client_config = 2; // server -> client: "configure snapclient to connect here" (browser ignores)
     Interrupt            interrupt              = 3; // server -> client: a new request was accepted, discard interrupted speech
     Resume               resume                 = 4; // server -> client: the interruption didn't become a command, continue speaking
+    IntroComplete        intro_complete         = 5; // server -> client: the intro greeting has been spoken, interruptions are allowed again
   }
+}
+
+// Signals that the intro greeting has been spoken: clients that hold back
+// interruptions (barge-in) while the intro plays can release them now.
+message IntroComplete {
 }
 
 message Utterance {

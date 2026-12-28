@@ -53,7 +53,7 @@ function setupUIEventHandlers(websocket) {
   })
 }
 
-function setupWebsocketMessageHandling(websocket, player) {
+function setupWebsocketMessageHandling(websocket, player, onIntroComplete) {
   websocket.onmessage = (msg) => {
     // pbjs static-module exposes the active oneof member as the virtual
     // property `kind`, holding the member's name ("utterance",
@@ -76,10 +76,17 @@ function setupWebsocketMessageHandling(websocket, player) {
       case "interrupt":
         // A newer request was accepted: drop the speech retained on pause.
         player.discard();
+        // Whatever intro was playing got superseded by that request: there
+        // is no intro left to hold interruptions back for.
+        onIntroComplete();
         break;
       case "resume":
         // The interruption didn't become a command: continue the interrupted speech.
         player.resume();
+        break;
+      case "introComplete":
+        // The intro greeting has been spoken: interruptions are allowed again.
+        onIntroComplete();
         break;
       case "snapcastClientConfig":
         // The browser ignores the snapcast client config: it is meant for
@@ -93,7 +100,7 @@ function setupWebsocketMessageHandling(websocket, player) {
   };
 }
 
-export function setupUI(websocket, player) {
+export function setupUI(websocket, player, onIntroComplete = () => {}) {
   setupUIEventHandlers(websocket);
-  setupWebsocketMessageHandling(websocket, player);
+  setupWebsocketMessageHandling(websocket, player, onIntroComplete);
 }

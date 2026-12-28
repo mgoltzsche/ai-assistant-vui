@@ -79,7 +79,22 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 					Type:       model.MessageTypeEnd,
 					RequestNum: introReqNum,
 				})
+
+				// The intro counts as spoken once its audio has been played:
+				// this signal trails the intro's audio through the pipeline and
+				// is published to the clients when it passes the last sentence's
+				// pacing slot, telling them they may interrupt again.
+				ch <- ResponseChunk{
+					Signal:     model.SignalIntroComplete,
+					RequestNum: introReqNum,
+				}
 			}()
+		} else {
+			// Nothing to greet with: clients may release interruptions right away.
+			ch <- ResponseChunk{
+				Signal:     model.SignalIntroComplete,
+				RequestNum: conv.RequestCounter(),
+			}
 		}
 
 		for req := range requests {

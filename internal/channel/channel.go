@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-audio/wav"
@@ -22,9 +23,10 @@ type Subscriber = pubsub.Subscriber[Event]
 type Publisher = pubsub.Publisher[AudioMessage]
 
 type Channel struct {
-	input  chan<- AudioMessage
-	output *pubsub.PubSub[Event]
-	cancel context.CancelFunc
+	input     chan<- AudioMessage
+	output    *pubsub.PubSub[Event]
+	cancel    context.CancelFunc
+	introDone atomic.Bool
 }
 
 func newChannel(ctx context.Context, cfg config.Configuration, mcpServers mcp.Servers, client *http.Client) (*Channel, error) {
@@ -47,10 +49,20 @@ func newChannel(ctx context.Context, cfg config.Configuration, mcpServers mcp.Se
 
 		publishPaced(output, c.publishEvent, func(m Event) bool {
 			return m.RequestNum >= conversation.RequestCounter()
+		}, func() {
+			c.introDone.Store(true)
 		})
 	}()
 
 	return c, nil
+}
+
+// IntroDone reports whether the intro greeting has been spoken (or superseded
+// by a request). Clients that subscribe after that point never see the
+// intro_complete event pass by, so they ask this to learn that there is no
+// intro left to hold interruptions back for.
+func (c *Channel) IntroDone() bool {
+	return c.introDone.Load()
 }
 
 // publishEvent forwards an event to the subscribers, logging assistant
@@ -74,7 +86,12 @@ func (c *Channel) publishEvent(m Event) {
 // read during that wait are queued and processed in order when their pacing
 // slots come due, so the pacing of regular speech stays intact while priority
 // events never queue behind already-arrived speech.
-func publishPaced(output <-chan Event, publish func(Event), isCurrent func(Event) bool) {
+//
+// onIntroComplete is called when the intro-complete signal reaches its pacing
+// slot — the point where the intro has audibly been spoken — even if the
+// signal is then dropped as outdated, so the channel can remember the intro
+// is over for clients that subscribe later.
+func publishPaced(output <-chan Event, publish func(Event), isCurrent func(Event) bool, onIntroComplete func()) {
 	var queue []Event
 	next := func() (Event, bool) {
 		if len(queue) > 0 {
@@ -99,6 +116,12 @@ func publishPaced(output <-chan Event, publish func(Event), isCurrent func(Event
 			continue
 		}
 
+		if m.Signal == model.SignalIntroComplete {
+			// The intro is over — remember it even if the event is dropped as
+			// outdated below, e.g. because a request superseded the intro.
+			onIntroComplete()
+		}
+
 		if !isCurrent(m) {
 			continue
 		}
@@ -113,7 +136,7 @@ func publishPaced(output <-chan Event, publish func(Event), isCurrent func(Event
 			}
 		}
 
-		if m.UserOnly || m.Role != model.RoleAssistant || len(m.Text) > 0 {
+		if m.UserOnly || m.Role != model.RoleAssistant || len(m.Text) > 0 || m.Signal == model.SignalIntroComplete {
 			publish(m)
 			if !pace(output, &queue, duration, publish) {
 				return
@@ -156,8 +179,11 @@ func pace(output <-chan Event, queue *[]Event, d time.Duration, publish func(Eve
 // isPriority reports whether an event must not be held back by the pacing of
 // in-flight assistant speech: control signals, user echoes and notifications
 // such as the interrupt acknowledgement are delivered as soon as they arrive.
+// The intro-complete signal is the exception: it marks the end of the intro,
+// which is only reached once the last intro sentence has been played, so it
+// must wait for its pacing slot instead of cutting in.
 func isPriority(m Event) bool {
-	return m.Signal != "" || m.UserOnly || m.Role != model.RoleAssistant
+	return m.Signal != "" && m.Signal != model.SignalIntroComplete || m.UserOnly || m.Role != model.RoleAssistant
 }
 
 func (c *Channel) Stop() {

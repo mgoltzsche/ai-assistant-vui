@@ -31,6 +31,15 @@ try {
     throw 'Please use the app via HTTPS in order to enable microphone support!'
   }
 
+  // The intro greeting is the first thing the assistant says and it contains
+  // the wake word ("say 'Hey Jarvis' to address me"). The assistant's own
+  // voice leaks back into the microphone (echo cancellation is imperfect), so
+  // the wake word and voice activity detectors trigger on it: the assistant
+  // would interrupt itself. Interruptions are therefore ignored while the
+  // intro is being spoken. The server sends an intro_complete message once
+  // the intro has audibly been spoken (and an accepted request supersedes the
+  // intro outright), which opens the gate again via setupUI's callback.
+  let introActive = true
   const player = new RealTimeAudioPlayer()
   const websocket = new PbWebsocket(`wss://${window.location.host}/channels/default/audio?buffer-ms=50`)
 
@@ -43,6 +52,12 @@ try {
 
   function handleWakeWord({ label, endSample }) {
     console.log(`wake word detected: ${label}`)
+    if (introActive) {
+      // The assistant is speaking its intro: this is its own voice saying the
+      // wake word, not the user - ignore it to not interrupt the intro.
+      console.debug("ignoring wake word while the intro is being spoken")
+      return
+    }
     wakeWordConfirmed = true
     wakeWordEndSample = endSample
     // Barge-in: pause playback right away - no need to wait for the
@@ -73,6 +88,10 @@ try {
       // pause playback and let the server decide whether this becomes a
       // command (resume is sent if it doesn't).
       if (!wakeWordReady) {
+        if (introActive) {
+          console.debug("ignoring speech start while the intro is being spoken")
+          return
+        }
         player.pause()
         websocket.send({ interrupt: {} })
       }
@@ -85,6 +104,15 @@ try {
     },
     onSpeechEnd: async function(audioSamples) {
       console.log("voice detected")
+      if (introActive) {
+        // The segment is the assistant's own voice (echo leakage) or a
+        // command spoken over the intro: sending it would make the server
+        // discard the intro, so drop it - the user repeats after the intro.
+        console.debug("dropping utterance while the intro is being spoken")
+        wakeWordConfirmed = false
+        wakeWordEndSample = -1
+        return
+      }
       const wakeWord = wakeWordConfirmed
       const wakeWordEnd = wakeWordEndSample
       wakeWordConfirmed = false
@@ -106,7 +134,23 @@ try {
     },
   });
 
-  setupUI(websocket, player);
+  setupUI(websocket, player, () => {
+    if (!introActive) {
+      return
+    }
+    // The server promises that no more intro audio is coming: release the
+    // gate once the audio received so far has actually been played. The
+    // message alone doesn't mean the intro is over - client-side playback
+    // can lag the server, e.g. while the AudioContext is suspended waiting
+    // for a user gesture (see RealTimeAudioPlayer.onSpeechDrained).
+    player.onSpeechDrained(() => {
+      if (!introActive) {
+        return
+      }
+      console.log("intro complete: wake word interruptions are enabled again")
+      introActive = false
+    })
+  });
 
   player.start()
   websocket.start()

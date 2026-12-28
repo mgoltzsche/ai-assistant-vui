@@ -14,6 +14,10 @@ const (
 	SignalInterrupt Signal = "interrupt" // the user started speaking
 	SignalMisfire   Signal = "misfire"   // the VAD fired but no utterance will follow
 	SignalResumed   Signal = "resumed"   // an interruption did not become a command
+	// SignalIntroComplete marks the end of the intro greeting: it trails the
+	// intro's audio through the pipeline and is published to the clients as an
+	// intro_complete message once the intro has audibly been spoken.
+	SignalIntroComplete Signal = "intro_complete"
 )
 
 type Role string

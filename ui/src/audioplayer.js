@@ -21,6 +21,9 @@ export class RealTimeAudioPlayer {
     this.activeSources = [];
     this.paused = false;
     this.pausedChunks = [];
+    // One-shot callbacks armed via onSpeechDrained, fired when all received
+    // speech has been played.
+    this.drainCallbacks = [];
   }
 
   start() {
@@ -42,6 +45,34 @@ export class RealTimeAudioPlayer {
     }
   }
 
+  // Whether speech is still queued, scheduled but not played yet, or retained
+  // for a resume. Silence fill buffers don't count as speech.
+  hasSpeechPending() {
+    return this.playbackQueue.length > 0 ||
+      this.pausedChunks.length > 0 ||
+      this.activeSources.some((t) => t.sentenceId !== undefined);
+  }
+
+  // Arms a one-shot callback that fires once all speech received so far has
+  // been played - or on the next scheduler tick if nothing is pending.
+  // Unlike a fixed timeout this is driven by playback state: it also holds
+  // when the AudioContext starts suspended and the queued speech only plays
+  // after a user gesture.
+  onSpeechDrained(callback) {
+    this.drainCallbacks.push(callback);
+  }
+
+  checkDrained() {
+    if (this.drainCallbacks.length === 0 || this.paused || this.hasSpeechPending()) {
+      return;
+    }
+    const callbacks = this.drainCallbacks;
+    this.drainCallbacks = [];
+    for (const callback of callbacks) {
+      callback();
+    }
+  }
+
   schedulerLoop() {
     const SCHEDULE_AHEAD_SEC = 0.5;
     const MIN_BUFFER_SEC = 0.2;
@@ -57,6 +88,7 @@ export class RealTimeAudioPlayer {
         this.playBuffer(silence);
       }
     }
+    this.checkDrained();
     if (this.schedulerRunning) {
       setTimeout(() => this.schedulerLoop(), 10);
     }

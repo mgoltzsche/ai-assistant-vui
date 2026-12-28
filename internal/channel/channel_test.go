@@ -24,9 +24,18 @@ func startPublisher(output <-chan Event, isCurrent func(Event) bool) <-chan stam
 		defer close(published)
 		publishPaced(output, func(m Event) {
 			published <- stampedEvent{event: m, at: time.Now()}
-		}, isCurrent)
+		}, isCurrent, func() {})
 	}()
 	return published
+}
+
+func introCompleteEvent(requestNum int64) Event {
+	return Event{
+		Role: model.RoleAssistant,
+		AudioMessage: model.AudioMessage{
+			Message: model.Message{Signal: model.SignalIntroComplete, RequestNum: requestNum},
+		},
+	}
 }
 
 func speechEvent(t *testing.T, requestNum int64, text string) Event {
@@ -202,5 +211,85 @@ func TestCloseDuringPacingStopsPublisher(t *testing.T) {
 		require.False(t, open, "the publisher must stop when the output is closed")
 	case <-timer.C:
 		t.Fatal("the publisher did not stop when the output was closed")
+	}
+}
+
+func TestIntroCompleteWaitsForTheIntroPlayback(t *testing.T) {
+	output := make(chan Event)
+	published := make(chan stampedEvent, 16)
+	introDone := make(chan struct{})
+	go func() {
+		defer close(published)
+		publishPaced(output, func(m Event) {
+			published <- stampedEvent{event: m, at: time.Now()}
+		}, func(Event) bool { return true }, func() { close(introDone) })
+	}()
+	defer close(output)
+
+	output <- speechEvent(t, 1, "intro sentence")
+	first := <-published
+
+	// The intro-complete signal arrives while the intro's last sentence is
+	// still being paced: unlike the resume signal it must not cut in, the
+	// intro has not been spoken until that sentence's playback time is over.
+	output <- introCompleteEvent(1)
+
+	select {
+	case e := <-published:
+		t.Fatalf("the intro-complete signal was published early: %v", e.event.Signal)
+	case <-time.After(testSpeechDur * 3 / 4):
+	}
+
+	select {
+	case e := <-published:
+		assert.Equal(t, model.SignalIntroComplete, e.event.Signal)
+		assert.GreaterOrEqual(t, e.at.Sub(first.at), testSpeechDur*3/4,
+			"the intro-complete signal must wait for the intro's playback time")
+	case <-time.After(testSpeechDur):
+		t.Fatal("the intro-complete signal was not published after the sentence's pacing ended")
+	}
+
+	select {
+	case <-introDone:
+	default:
+		t.Fatal("the intro-complete callback must fire when the signal reaches its slot")
+	}
+}
+
+func TestOutdatedIntroCompleteStillMarksIntroDone(t *testing.T) {
+	counter := &atomic.Int64{}
+	counter.Store(1)
+
+	output := make(chan Event)
+	published := make(chan stampedEvent, 16)
+	introDone := make(chan struct{})
+	go func() {
+		defer close(published)
+		publishPaced(output, func(m Event) {
+			published <- stampedEvent{event: m, at: time.Now()}
+		}, func(m Event) bool {
+			return m.RequestNum >= counter.Load()
+		}, func() { close(introDone) })
+	}()
+	defer close(output)
+
+	output <- speechEvent(t, 1, "intro sentence")
+	<-published
+
+	// A request supersedes the intro before the signal reaches its slot.
+	counter.Store(2)
+	output <- introCompleteEvent(1)
+
+	select {
+	case <-introDone:
+	case <-time.After(testSpeechDur + 200*time.Millisecond):
+		t.Fatal("the intro must count as done even when the signal is dropped as outdated")
+	}
+
+	// The outdated signal must not be published to clients.
+	select {
+	case e := <-published:
+		t.Fatalf("the outdated intro-complete signal must be dropped but was published: %v", e.event.Signal)
+	case <-time.After(100 * time.Millisecond):
 	}
 }

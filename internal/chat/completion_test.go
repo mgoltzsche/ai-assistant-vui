@@ -266,6 +266,48 @@ func TestIntroIsNotRecorded(t *testing.T) {
 		}
 	}
 	assert.Equal(t, "Hello, how can I help you?", streamed.String())
+
+	// The intro is followed by the intro-complete signal so the output
+	// publisher can tell clients that the intro has been spoken.
+	require.NotEmpty(t, chunks)
+	assert.Equal(t, model.SignalIntroComplete, chunks[len(chunks)-1].Signal,
+		"the intro response must end with the intro-complete signal")
+}
+
+func TestIntroCompleteEmittedWithoutIntro(t *testing.T) {
+	captured := &capturedChatRequests{}
+	llm := LLM{
+		LLMConfig: LLMConfig{
+			ServerURL: "http://localhost:1",
+			APIKey:    "test",
+			HTTPClient: doerFunc(func(req *http.Request) (*http.Response, error) {
+				b, err := io.ReadAll(req.Body)
+				if err != nil {
+					return nil, err
+				}
+				captured.add(string(b))
+
+				return sseChatCompletionResponse("unused"), nil
+			}),
+		},
+	}
+	conv := model.NewConversation(1, 0, model.ToolResultLimits{})
+	requests := make(chan ChatCompletionRequest)
+	close(requests)
+
+	// No IntroPrompt: there is nothing to speak, so clients may release
+	// interruptions right away.
+	completer := &Completer{
+		LLM:          llm,
+		SystemPrompt: "You are a helpful assistant.",
+	}
+	responses, err := completer.Run(context.Background(), requests, conv)
+	require.NoError(t, err)
+	chunks := drainResponses(t, responses)
+
+	require.NotEmpty(t, chunks)
+	assert.Equal(t, model.SignalIntroComplete, chunks[0].Signal,
+		"without an intro the intro-complete signal must be emitted immediately")
 }
 
 func TestInterruptedIntroDoesNotMergeIntoFirstUserRequest(t *testing.T) {

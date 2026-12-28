@@ -24,6 +24,15 @@ func (g *SpeechGenerator) GenerateAudio(ctx context.Context, requests <-chan Req
 		defer close(ch)
 
 		for req := range requests {
+			if req.Signal != "" {
+				// Control signals (e.g. the intro-complete marker) carry no
+				// text to speak and stay meaningful even when the request they
+				// trail became outdated: pass them through unmodified so they
+				// keep their order behind the preceding speech.
+				ch <- GeneratedSpeech{Message: req}
+				continue
+			}
+
 			if conv.RequestCounter() > req.RequestNum {
 				// Skip request if outdated (user requested something else)
 				continue
