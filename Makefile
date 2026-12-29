@@ -1,5 +1,6 @@
 CLI_IMAGE?=ai-assistant-vui
 SERVER_IMAGE?=ai-assistant-vui-server
+CLIENT_IMAGE?=ai-assistant-vui-client
 
 INPUT_DEVICE=KLIM Talk
 OUTPUT_DEVICE=ALC1220 Analog
@@ -8,6 +9,7 @@ BIN_DIR=$(PWD)/build/bin
 PROTOC_VERSION=37.1
 PROTOC_GEN_GO=$(BIN_DIR)/protoc-gen-go
 PROTOC_GEN_GO_VERSION=v1.36.12
+SILERO_VAD_VERSION=v5.1.2
 
 
 all: help
@@ -20,8 +22,15 @@ build-vui: generate ## Build the CLI container.
 build-server: generate ## Build the web API server container.
 	docker build --rm -t $(SERVER_IMAGE) -f Dockerfile-server .
 
+build-client: generate ## Build the native client container.
+	docker build --rm -t $(CLIENT_IMAGE) -f Dockerfile-client .
+
 build-webui: ui/node_modules ## (Re)build the web UI only.
 	cd ui && npm run generate && npm run download-models && npm run build
+
+download-vad-model: ## Download the silero VAD model (v5) used by the native client.
+	mkdir -p data/models
+	curl -fsSL https://github.com/snakers4/silero-vad/raw/refs/tags/$(SILERO_VAD_VERSION)/src/silero_vad/data/silero_vad.onnx > data/models/silero_vad.onnx
 
 ui/node_modules:
 	cd ui && npm install
@@ -32,6 +41,9 @@ run-localai: ## Run the LocalAI container.
 
 run-vui: build-vui ## Run the command line VUI.
 	docker run --rm --privileged --network=host -v "`pwd`/data/memory:/data/memory" $(CLI_IMAGE) --input-device="$(INPUT_DEVICE)" --output-device="$(OUTPUT_DEVICE)"
+
+run-client: build-client ## Run the native client container (talking to the server on the host).
+	docker run --rm --network=host --device /dev/snd $(CLIENT_IMAGE) --server=wss://localhost:8443 --insecure --input-device="$(INPUT_DEVICE)" --output-device="$(OUTPUT_DEVICE)"
 
 run-server: build-server ui/dist ## Run the VUI web API server.
 	$(eval DOCKEROPTS = $(if $(wildcard /var/run/docker.sock),-v /var/run/docker.sock:/var/run/docker.sock,--privileged))

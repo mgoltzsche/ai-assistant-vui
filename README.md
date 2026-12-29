@@ -6,15 +6,15 @@ An experimental voice user interface (VUI) to interact with an AI assistant.
 It is as a client of an OpenAI API-compatible server (that is served locally by [LocalAI](https://github.com/mudler/LocalAI)).
 To answer a user request it can decide to use tools in form of running configurable, dockerized functions.
 
-It comes in two flavours:
+It comes in three flavours:
 * A web app and audio streaming API in plain Go for cross-platform usage and central context storage.
 * A terminal application that directly accesses audio devices via [portaudio](https://github.com/PortAudio/portaudio) - built for Linux only.
+* A native client (`cmd/ai-assistant-vui-client`) of the web app server's protobuf-over-websocket API with local wake word detection and audio device access via [portaudio](https://github.com/PortAudio/portaudio) - built for Linux only.
 
 For voice activity detection (VAD) [silero-vad](https://github.com/snakers4/silero-vad) is built into the client.
 For chat completion, speech-to-text (STT) and text-to-speech (TTS) capabilities the OpenAI API-compatible server is used.
 In order to detect whether the AI assistant is addressed, a wake word can be configured.
-The web app detects the wake word locally in the browser via [openWakeWord](https://github.com/dscripka/openWakeWord) (using its [browser port](https://www.npmjs.com/package/openwakeword-web)), so the assistant gets interrupted the moment the wake word is spoken, without waiting for speech recognition.
-Other clients (e.g. the terminal app) fall back to matching the STT (whisper) output string against the wake word, which requires the voice communication to be STT-processed.
+The web app detects the wake word locally in the browser via [openWakeWord](https://github.com/dscripka/openWakeWord) (using its [browser port](https://www.npmjs.com/package/openwakeword-web)), so the assistant gets interrupted the moment the wake word is spoken, without waiting for speech recognition. The native client (`cmd/ai-assistant-vui-client`) does the same with the same openWakeWord models, executed natively on [ONNX Runtime](https://onnxruntime.ai) via [onnxruntime-go](https://github.com/yalue/onnxruntime_go) and with utterance segmentation via [silero-vad-go](https://github.com/streamer45/silero-vad-go). Other clients (e.g. the terminal app) fall back to matching the STT (whisper) output string against the wake word, which requires the voice communication to be STT-processed.
 
 ## Motivation
 
@@ -102,6 +102,19 @@ You will likely have to replace the values of `INPUT_DEVICE` and `OUTPUT_DEVICE`
 You may not be able to use an audio device when another program (e.g. your browser) is already using it.
 In that case, please close other programs, wait a few seconds and then re-run the VUI.
 
+3c) Alternatively, run the native client that talks to the server's websocket API and detects the wake word locally (requires the `portaudio` development package, e.g. `libportaudio2` + `portaudio19-dev` on Debian/Ubuntu, plus the ONNX Runtime shared library `libonnxruntime.so` v1.24.x, e.g. from an [ONNX Runtime release](https://github.com/microsoft/onnxruntime/releases), see `--onnxruntime-lib`):
+```sh
+go run ./cmd/ai-assistant-vui-client --server wss://localhost:8443 --insecure --input-device="KLIM Talk" --output-device="ALC1220 Analog"
+```
+It mirrors the web app's interaction: the microphone is captured via portaudio, utterances are segmented by the silero voice activity detector ([silero-vad-go](https://github.com/streamer45/silero-vad-go)) and only those preceded by a locally detected wake word are sent to the assistant.
+The openWakeWord models (`hey_jarvis` plus the melspectrogram and embedding feature models) are expected in `ui/public/models/` (downloaded by `make build-webui`, see `--wake-word-model`, `--melspectrogram-model` and `--embedding-model`), the silero VAD model (v5) in `data/models/` (downloaded by `make download-vad-model`, see `--vad-model`).
+Since the client has no acoustic echo cancellation like the browser, wake word and voice detection are suppressed while the assistant speaks (see `--echo-guard`).
+Text messages can be typed on stdin. Run `go run ./cmd/ai-assistant-vui-client --help` for all options (also settable via `VUIC_*` environment variables).
+Alternatively, run the client in a container, which has the ONNX Runtime and the detection models baked in:
+```sh
+make run-client
+```
+
 You need to mention the configured wake word (defaults to "Hey Jarvis") with each request to the AI assistant.
 For instance you can ask "Hey Jarvis, what's the capital of Germany?"
 
@@ -118,8 +131,8 @@ Schematic sequence diagram:
 
 ## Limitations
 
-* The terminal app has no client-side wake word detection: its wake word must be recognized by the whisper model.
-* The web app's browser wake word detection only knows the pre-trained openWakeWord phrases (e.g. "hey jarvis") unless you train and configure a custom model.
+* The terminal app has no client-side wake word detection: its wake word must be recognized by the whisper model. The native client (`cmd/ai-assistant-vui-client`) detects the wake word locally instead.
+* The web app's and the native client's wake word detection only know the pre-trained openWakeWord phrases (e.g. "hey jarvis") unless you train and configure a custom model.
 * Context size and storage:
   * To keep the context size minimal and speed up inference, only the last user request corresponding AI response and tool results are kept within the chat history - otherwise the context size is quickly exceeded.
 * Due to a LocalAI LLM bug function calls are often repeated infinitely - this is detected and prevented by re-requesting chat completion without the function in that case, increasing the response latency, though.
@@ -131,7 +144,7 @@ Schematic sequence diagram:
 * Context size and storage:
   * Chat history retention: Detect when the maximum context size would be exceeded and delete old messages only in that case, starting with the first user request and assistant response.
   * Add Retrieval-Augmented Generation (RAG) support to kind of support an infinite context size: write the chat history (and other personal information) into a vector database, query it for every user request to find related information and add it to the message history before sending it to the chat completion endpoint.
-* Add client-side wake word detection to the terminal app (the web app already has it).
+* ~~Add client-side wake word detection to the terminal app (the web app already has it).~~ Done: the native client (`cmd/ai-assistant-vui-client`) has it.
 * Authentication via voice recognition to make the assistant aware of who is talking and to protect against other people commanding the assistant.
 
 ## Credits

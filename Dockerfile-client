@@ -1,0 +1,66 @@
+# Builds the native client container image (cmd/ai-assistant-vui-client).
+#
+# Unlike the Dockerfile this doesn't build the ONNX Runtime from source but
+# downloads the official release tarball which ships the shared library and
+# the C API headers.
+
+ARG ONNXRUNTIME_VERSION=1.24.4
+
+FROM debian:12-slim AS onnxruntime
+ARG ONNXRUNTIME_VERSION
+ARG TARGETARCH
+RUN set -eux; \
+	apt-get update; \
+	apt-get install -y --no-install-recommends curl ca-certificates; \
+	case "${TARGETARCH:-amd64}" in \
+		amd64) arch=linux-x64 ;; \
+		arm64) arch=linux-aarch64 ;; \
+		*) echo "unsupported architecture: ${TARGETARCH:-amd64}" && exit 1 ;; \
+	esac; \
+	curl -fsSL "https://github.com/microsoft/onnxruntime/releases/download/v$ONNXRUNTIME_VERSION/onnxruntime-$arch-$ONNXRUNTIME_VERSION.tgz" -o /tmp/onnxruntime.tgz; \
+	mkdir -p /opt/onnxruntime; \
+	tar -xzf /tmp/onnxruntime.tgz --strip-components=1 --no-same-owner -C /opt/onnxruntime
+
+
+FROM golang:1.27-bookworm AS client
+RUN apt-get update && apt-get upgrade -y
+RUN apt-get install -y portaudio19-dev
+COPY go.mod go.sum /build/
+WORKDIR /build
+RUN go mod download
+COPY --from=onnxruntime /opt/onnxruntime /opt/onnxruntime
+COPY cmd/ai-assistant-vui-client /build/cmd/ai-assistant-vui-client
+COPY internal /build/internal
+COPY pkg /build/pkg
+ENV CGO_ENABLED=1
+ENV C_INCLUDE_PATH="/opt/onnxruntime/include" \
+	LIBRARY_PATH="/opt/onnxruntime/lib" \
+	LD_RUN_PATH="/usr/local/lib/onnxruntime"
+RUN go build -o ai-assistant-vui-client -ldflags '-s -w' ./cmd/ai-assistant-vui-client
+
+
+FROM debian:12-slim
+RUN set -ex; \
+	apt-get update && apt-get upgrade -y; \
+	apt-get install -y libportaudiocpp0 curl
+
+COPY --from=onnxruntime /opt/onnxruntime/lib/libonnxruntime.so* /usr/local/lib/onnxruntime/
+
+# openWakeWord feature and wake word models (same files as ui/scripts/download-models.mjs)
+# plus the silero VAD model v5 (silero-vad-go doesn't support the newer v6 model).
+ARG OPENWAKEWORD_VERSION=v0.5.1
+ARG SILERO_VAD_VERSION=v5.1.2
+RUN set -eux; \
+	mkdir -p /models; \
+	for model in melspectrogram.onnx embedding_model.onnx hey_jarvis_v0.1.onnx; do \
+		curl -fsSL "https://github.com/dscripka/openWakeWord/releases/download/$OPENWAKEWORD_VERSION/$model" -o "/models/$model"; \
+	done; \
+	curl -fsSL "https://github.com/snakers4/silero-vad/raw/refs/tags/$SILERO_VAD_VERSION/src/silero_vad/data/silero_vad.onnx" -o /models/silero_vad.onnx
+
+COPY --from=client /build/ai-assistant-vui-client /
+ENV VUIC_ONNXRUNTIME_LIB=/usr/local/lib/onnxruntime/libonnxruntime.so \
+	VUIC_WAKE_WORD_MODEL=/models/hey_jarvis_v0.1.onnx \
+	VUIC_MELSPECTROGRAM_MODEL=/models/melspectrogram.onnx \
+	VUIC_EMBEDDING_MODEL=/models/embedding_model.onnx \
+	VUIC_VAD_MODEL=/models/silero_vad.onnx
+ENTRYPOINT ["/ai-assistant-vui-client"]
