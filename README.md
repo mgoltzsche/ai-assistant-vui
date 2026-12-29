@@ -108,7 +108,7 @@ go run ./cmd/ai-assistant-vui-client --server wss://localhost:8443 --insecure --
 ```
 It mirrors the web app's interaction: the microphone is captured via portaudio, utterances are segmented by the silero voice activity detector ([silero-vad-go](https://github.com/streamer45/silero-vad-go)) and only those preceded by a locally detected wake word are sent to the assistant.
 The openWakeWord models (`hey_jarvis` plus the melspectrogram and embedding feature models) are expected in `ui/public/models/` (downloaded by `make build-webui`, see `--wake-word-model`, `--melspectrogram-model` and `--embedding-model`), the silero VAD model (v5) in `data/models/` (downloaded by `make download-vad-model`, see `--vad-model`).
-Since the client has no acoustic echo cancellation like the browser, wake word and voice detection are suppressed while the assistant speaks (see `--echo-guard`).
+Since the client has no acoustic echo cancellation like the browser, wake word and voice detection are only suppressed while the intro greeting is being spoken. Afterwards the assistant can be interrupted with the wake word (barge-in), which works best when using headphones.
 Text messages can be typed on stdin. Run `go run ./cmd/ai-assistant-vui-client --help` for all options (also settable via `VUIC_*` environment variables).
 Alternatively, run the client in a container, which has the ONNX Runtime and the detection models baked in:
 ```sh

@@ -18,7 +18,6 @@ import (
 // mic goroutine locks it once per frame and calls the *Locked handlers, the
 // websocket reader goroutine locks it in onServerMessage.
 type controller struct {
-	opts   options
 	ws     *wsClient
 	player *player
 	wake   *wakeWordDetector
@@ -41,7 +40,6 @@ type controller struct {
 
 func newController(opts options) *controller {
 	return &controller{
-		opts:          opts,
 		player:        newPlayer(opts.OutputDevice),
 		wakeEndSample: -1,
 		introActive:   true,
@@ -88,9 +86,9 @@ func (c *controller) close() {
 }
 
 // gateActiveLocked reports whether wake word and voice detections are
-// suppressed, because the assistant's own voice would trigger them.
+// suppressed, because the assistant's own intro voice would trigger them.
 func (c *controller) gateActiveLocked() bool {
-	return c.introActive || (c.opts.EchoGuard && c.player.SpeechActive())
+	return c.introActive
 }
 
 // handleWakeWordLocked is called when the wake word detector fired. It
@@ -98,8 +96,8 @@ func (c *controller) gateActiveLocked() bool {
 // right away, without waiting for the transcription of the wake word.
 func (c *controller) handleWakeWordLocked(label string, endSample int64) {
 	if c.gateActiveLocked() {
-		// The assistant is speaking: this is its own voice, not the user.
-		slog.Debug("ignoring wake word while the assistant is speaking", "label", label)
+		// The intro is being spoken: this is the assistant's own voice, not the user.
+		slog.Debug("ignoring wake word during the intro", "label", label)
 		return
 	}
 
@@ -117,7 +115,7 @@ func (c *controller) handleWakeWordLocked(label string, endSample int64) {
 // the wake word - e.g. the assistant's own voice.
 func (c *controller) handleSegmentLocked(samples []int16, endSample int64) {
 	if c.gateActiveLocked() {
-		slog.Debug("dropping utterance while the assistant is speaking")
+		slog.Debug("dropping utterance during the intro")
 		c.clearWakeWordLocked()
 		return
 	}

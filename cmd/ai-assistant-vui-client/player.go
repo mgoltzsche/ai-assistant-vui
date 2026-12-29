@@ -15,9 +15,6 @@ const (
 	// stream; the stream stays active continuously, playing silence when
 	// there is nothing to play, to keep the latency low.
 	playbackChunk = 50 * time.Millisecond
-	// echoTail is how long the audio device may still be audible after the
-	// last chunk was written to it; the echo guard stays active during it.
-	echoTail = 300 * time.Millisecond
 )
 
 type playChunk struct {
@@ -41,7 +38,6 @@ type player struct {
 	sentences    map[int][]int16
 	nextSentence int
 	paused       bool
-	lastSpeech   time.Time
 	drain        []func()
 	// done is closed once the playback goroutine has finished.
 	done chan struct{}
@@ -146,9 +142,6 @@ func (p *player) fillLocked(out []int16) int {
 
 	n := copy(out, p.playing.samples[p.playing.pos:])
 	p.playing.pos += n
-	if n > 0 {
-		p.lastSpeech = time.Now()
-	}
 	if p.playing.pos >= len(p.playing.samples) {
 		delete(p.sentences, p.playing.sentence)
 		p.playing = nil
@@ -242,16 +235,6 @@ func (p *player) Discard() {
 	p.queue = nil
 	p.playing = nil
 	p.sentences = map[int][]int16{}
-}
-
-// SpeechActive reports whether speech is queued, being played or retained for
-// a resume, or the audio device may still be audible because of its latency.
-func (p *player) SpeechActive() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	return p.playing != nil || len(p.queue) > 0 || len(p.held) > 0 ||
-		time.Since(p.lastSpeech) < echoTail
 }
 
 // OnDrained arms a one-shot callback that fires asynchronously once all

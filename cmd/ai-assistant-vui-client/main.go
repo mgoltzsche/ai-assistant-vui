@@ -13,10 +13,10 @@
 //   - text messages can be typed on stdin.
 //
 // Unlike the browser the client has no acoustic echo cancellation: while the
-// assistant speaks, its voice leaks into the microphone. The echo guard
-// (--echo-guard) suppresses wake word and voice detections during playback,
-// similar to the web UI's intro gate. Disable it to allow barge-in, which
-// works best when using headphones.
+// assistant speaks, its voice leaks into the microphone. Wake word and voice
+// detections are only suppressed while the intro greeting is being spoken,
+// similar to the web UI's intro gate. Afterwards the assistant can be
+// interrupted with the wake word, which works best when using headphones.
 package main
 
 import (
@@ -66,7 +66,6 @@ type options struct {
 	EndSilence        time.Duration
 	Preroll           time.Duration
 	MaxDuration       time.Duration
-	EchoGuard         bool
 }
 
 func main() {
@@ -88,7 +87,6 @@ func main() {
 	flag.DurationVar(&opts.EndSilence, "end-silence", 800*time.Millisecond, "trailing silence duration that ends a voice segment")
 	flag.DurationVar(&opts.Preroll, "preroll", 300*time.Millisecond, "audio duration included in front of a voice segment start")
 	flag.DurationVar(&opts.MaxDuration, "max-duration", 25*time.Second, "maximum duration of a voice segment")
-	flag.BoolVar(&opts.EchoGuard, "echo-guard", true, "suppress wake word and voice detection while the assistant is speaking (the client has no echo cancellation)")
 	cli.ParseFlagsWithEnvVars(flag.CommandLine, "VUIC_")
 
 	portaudio.Initialize()

@@ -190,7 +190,6 @@ func TestPlayerPauseResumeDiscard(t *testing.T) {
 	p.Play(wav)
 	p.Play(wav)
 	assert.Len(t, p.queue, 2)
-	assert.True(t, p.SpeechActive())
 
 	// Nothing was playing yet: everything queued is retained on pause.
 	p.Pause()
@@ -251,7 +250,7 @@ func TestPlayerDrainCallbacks(t *testing.T) {
 }
 
 func TestControllerIntroGate(t *testing.T) {
-	ctrl := newController(options{EchoGuard: true})
+	ctrl := newController(options{})
 	ctrl.ws = newWSClient("", false, nil)
 
 	// While the intro is being spoken wake words are ignored.
