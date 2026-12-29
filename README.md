@@ -1,7 +1,7 @@
 ![AI Assistant VUI logo](https://raw.githubusercontent.com/mgoltzsche/ai-assistant-vui/main/docs/logo.png)
 # AI Assistant VUI
 
-An experimental voice user interface (VUI) to interact with an AI assistant.
+A local, private, voice-controlled AI assistant in Go.
 
 It is as a client of an OpenAI API-compatible server (that is served locally by [LocalAI](https://github.com/mudler/LocalAI)).
 To answer a user request it can decide to use tools in form of running configurable, dockerized functions.
