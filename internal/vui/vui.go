@@ -54,6 +54,7 @@ func AudioPipeline(ctx context.Context, cfg config.Configuration, mcpServers mcp
 		Service: &stt.Client{
 			URL:    cfg.ServerURL,
 			Model:  cfg.STTModel,
+			APIKey: cfg.APIKey,
 			Client: httpClient,
 		},
 	}
@@ -129,6 +130,7 @@ func AudioPipeline(ctx context.Context, cfg config.Configuration, mcpServers mcp
 			URL:    cfg.ServerURL,
 			Model:  cfg.TTSModel,
 			Voice:  cfg.TTSVoice,
+			APIKey: cfg.APIKey,
 			Client: httpClient,
 		},
 	}

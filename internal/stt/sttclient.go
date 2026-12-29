@@ -17,6 +17,7 @@ type Response struct {
 type Client struct {
 	URL    string
 	Model  string
+	APIKey string
 	Client *http.Client
 }
 
@@ -49,6 +50,10 @@ func (c *Client) Transcribe(ctx context.Context, wavData []byte) (Response, erro
 		return Response{}, fmt.Errorf("new transcription request: %w", err)
 	}
 	req.Header.Set("Content-Type", multipartWriter.FormDataContentType())
+
+	if c.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	}
 
 	return c.send(req)
 }

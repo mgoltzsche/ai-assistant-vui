@@ -31,6 +31,7 @@ func main() {
 
 	flag.Var(configFlag, "config", "Path to the configuration file")
 	flag.StringVar(&cfg.ServerURL, "server-url", cfg.ServerURL, "URL pointing to the OpenAI API server that runs the LLM")
+	flag.StringVar(&cfg.APIKey, "api-key", cfg.APIKey, "API key sent as bearer token to the OpenAI API server")
 	flag.StringVar(&listenAddr, "listen", listenAddr, "Address the server should listen on")
 	flag.StringVar(&webDir, "web-dir", webDir, "Path to the web UI directory")
 	flag.BoolVar(&tlsEnabled, "tls", tlsEnabled, "Serve securely via HTTPS/TLS")
