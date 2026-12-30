@@ -13,6 +13,8 @@ SILERO_VAD_VERSION=v5.1.2
 
 ENV_FILES := --env-file .env $(if $(wildcard .env.local),--env-file .env.local,)
 COMPOSE := docker compose $(ENV_FILES)
+# Extra args for the test build, e.g. cache options set by CI
+TEST_BUILD_ARGS?=
 
 
 all: help
@@ -33,7 +35,7 @@ build-webui: ui/node_modules ## (Re)build the web UI only.
 
 .PHONY: test
 test: generate ## Run the unit tests in a container (test stage of Dockerfile-client).
-	docker build --target test --progress=plain -f Dockerfile-client .
+	docker buildx build $(TEST_BUILD_ARGS) --target test --progress=plain -f Dockerfile-client .
 
 download-vad-model: ## Download the silero VAD model (v5) used by the native client.
 	mkdir -p data/models
