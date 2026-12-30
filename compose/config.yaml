@@ -9,17 +9,21 @@ serverURL: http://llm:11434
 minVolume: 450
 sttModel: asr
 ttsModel: tts
-# Kokoro voice name; GET /props on the llm service lists them (af_* = American
-# English). Leave empty to use the model's first voice.
-ttsVoice: af_heart
+# TTS voice name; GET /props on the llm service lists them. The Phonon preset
+# ships one voice, `default`. Leave empty to use the model's first voice.
+# Overridden by TTS_VOICE in .env when that is set.
+ttsVoice: default
 # Language of the synthesized speech, sent as the "lang" parameter of the speech
-# request. The Kokoro preset above speaks English only, so this stays empty and
-# the model default applies. A multilingual preset needs it: Qwen3-TTS accepts
-# zh, en, de, it, pt, es, ja, ko, fr and ru.
-#ttsLang: de
+# request. The Phonon preset (phonon-31m-en) speaks English only; a multilingual
+# Phonon checkpoint (en, de, fr, es, pt) exists but llama.cpp has no GGUF
+# conversion of it yet. Qwen3-TTS accepts zh, en, de, it, pt, es, ja, ko, fr, ru.
+# This is set from .env (TTS_LANG, default en) and left commented here -
+# uncomment it only to pin a language in the config file.
+#ttsLang: en
 # Speak each answer in the language it is written in, falling back to ttsLang for
 # answers too short or too ambiguous to classify. Defaults to true; without a
 # ttsLang no language is ever sent, so this has no effect.
+# Overridden by TTS_LANG_DETECT in .env when that is set.
 #ttsLangDetect: true
 chatModel: qwen3
 temperature: 0
@@ -48,6 +52,7 @@ prompt:
   You are a helpful assistant.
   The user addresses you by saying "{wakeWord}".
   You are interacting with the user via STT and TTS technology: your response is only read aloud. Always respond in plain text that can be spoken verbatim. Never use emoji, emoticons or Markdown.
+  The speech synthesizer reads digits as written, so spell out numbers, times and dates as words in the language of your answer: "half past seven in the evening", not "7:30 PM".
 
 mcpServers:
   tool-containers:

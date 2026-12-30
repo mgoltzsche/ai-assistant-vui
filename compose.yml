@@ -30,8 +30,10 @@ services:
   # key, one process per model (chat / ASR / TTS), routed by the "model" field
   # of each request. The GGUFs are pulled from Hugging Face into llm-data during
   # seeding (make download-models); at runtime --offline refuses network access.
+  # Keep the tag at b13263 or newer: that is where llama.cpp gained the Phonon
+  # TTS model of compose/models.ini (and the newer ASR and chat kernels).
   llm:
-    image: samueltallet/alpine-llama-cpp-server:b13085${LLAMA_CPP_SERVER_TAG_SUFFIX:-}
+    image: samueltallet/alpine-llama-cpp-server:b13801${LLAMA_CPP_SERVER_TAG_SUFFIX:-}
     container_name: va-llm
     restart: unless-stopped
     # The image's CMD just runs llama-server; replace it to start the router
@@ -63,7 +65,9 @@ services:
     networks: [voice]
     # All three models stay resident, and the KV caches cost more than the
     # weights: each preset pins a cache sized by its context length (the "c"
-    # keys in compose/models.ini); all three need ~2.9 GB in total.
+    # keys in compose/models.ini). Peaks on a Pi 5: chat ~2 GB,
+    # ASR ~2.6 GB, TTS ~0.4 GB - about 5 GB in total, so 6 GB leaves room for
+    # a longer context without inviting the OOM killer.
     mem_limit: ${LLM_MEM_LIMIT:-6144m}
     healthcheck:
       # The router answers /health as soon as it is up, before any model is
@@ -103,6 +107,12 @@ services:
       # cannot read env vars, so the secret is wired in here instead; keep it in
       # sync with LLM_API_KEY above (both default to sk-xxxx).
       - VUI_API_KEY=${LLM_API_KEY:-sk-xxxx}
+      # Spoken-language knobs, wired in here because the config file cannot read
+      # env vars. They override ttsVoice/ttsLang/ttsLangDetect from
+      # compose/config.yaml; an empty value leaves the config file in charge.
+      - VUI_TTS_LANG=${TTS_LANG:-}
+      - VUI_TTS_LANG_DETECT=${TTS_LANG_DETECT:-}
+      - VUI_TTS_VOICE=${TTS_VOICE:-}
     ports:
       - "${LAN_BIND:-0.0.0.0}:8443:8443"
     networks: [voice]

@@ -126,9 +126,19 @@ To use a different or [self-trained](https://github.com/dscripka/openWakeWord/bl
 
 Alternatively, [`compose.yml`](./compose.yml) runs the server together with a
 [llama.cpp](https://github.com/ggml-org/llama.cpp) HTTP server that serves chat,
-speech recognition (Qwen3-ASR) and speech synthesis (Kokoro) behind a single
+speech recognition (Qwen3-ASR) and speech synthesis (Phonon) behind a single
 OpenAI-compatible API - tuned for CPU-only boards such as a Raspberry Pi 5 and
 fully offline after the initial seeding.
+
+The presets in [`compose/models.ini`](./compose/models.ini) are the fastest
+models that run on a Raspberry Pi 5 (8 GB) and still do what the assistant
+needs, measured on that board:
+
+* chat: Qwen3-1.7B (Q4_K_M) - ~10 tokens/s generated, first token after ~7 s, and it emits the tool calls this stack offers; on a Raspberry Pi 5, Qwen3-0.6B should be used as fallback since it is ~2x faster (30s vs 1m latency) but barely manages a tool call - it can still answer questions about the prefilled context (the current time)
+* speech recognition: Qwen3-ASR-0.6B (Q8_0) - ~0.5x real time, 4.3% WER English
+* speech synthesis: Phonon 31M - 2.3-3.7x real time, first audio in tens of ms
+
+All three stay resident within the 6 GB `LLM_MEM_LIMIT`.
 
 1) Seed the models once (the only step that needs internet, ~2.5 GB of GGUFs):
 ```sh
