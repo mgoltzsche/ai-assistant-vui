@@ -239,8 +239,6 @@ func (c *LLM) createChatCompletion(ctx context.Context, reqNum int64, systemProm
 	}
 
 	if len(toolCalls) > 0 {
-		toolCalls = mergeToolCalls(toolCalls)
-
 		for _, call := range toolCalls {
 			if call.Type != "function" || call.FunctionCall == nil {
 				slog.Warn(fmt.Sprintf("ignoring unsupported tool call: %#v", call))
@@ -251,7 +249,7 @@ func (c *LLM) createChatCompletion(ctx context.Context, reqNum int64, systemProm
 				return nil // skip outdated request (user requested something else)
 			}
 
-			err := handleToolCall(ctx, call.ToolCall(), reqNum, fns, conv, ch)
+			err := handleToolCall(ctx, call, reqNum, fns, conv, ch)
 			if err != nil {
 				if IsResponseDelegated(err) {
 					// TODO: support using multiple agents/request (one for each task, e.g. change volume AND research sth)
@@ -268,7 +266,7 @@ func (c *LLM) createChatCompletion(ctx context.Context, reqNum int64, systemProm
 	return nil
 }
 
-func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt string, fns *tools.CallLoopPreventingProvider, conv *model.Conversation, ch ResponseSink, transient TransientMessages) ([]aiToolCall, error) {
+func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt string, fns *tools.CallLoopPreventingProvider, conv *model.Conversation, ch ResponseSink, transient TransientMessages) ([]llms.ToolCall, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -284,7 +282,6 @@ func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt st
 		llmFunctions[i] = f.Definition()
 	}
 
-	toolCalls := make([]aiToolCall, 0, 10)
 	messages := conv.Messages(systemPrompt)
 	messages = append(messages, transient.Always...)
 	messages = append(messages, transient.Prefill...)
@@ -299,7 +296,7 @@ func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt st
 		functionCalled := false
 
 		streamingFunc = func(_ context.Context, chunk []byte) error {
-			if chunkStr := string(chunk); !strings.HasPrefix(chunkStr, "[{") {
+			if chunkStr := string(chunk); !isToolCallChunk(chunkStr) {
 				if functionCalled {
 					// Some inference providers return an error as regular chunk afterwards,
 					// e.g. "Internal error: no action received from LLM, without a message, computing a reply"
@@ -312,19 +309,10 @@ func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt st
 				return nil
 			}
 
-			addToolCalls := make([]aiToolCall, 0, 1)
-
-			err := json.Unmarshal(chunk, &addToolCalls)
-			if err != nil {
-				slog.Warn("failed to parse tool calls from chunk", "err", err, "chunk", chunk)
-				c.emitResponseChunk(string(chunk), reqNum, ch)
-
-				return nil
-			}
-
+			// The chunk carries a tool call delta. The call itself is taken from the
+			// completed response below: the chunks are deltas that only add up to the
+			// full arguments once accumulated, which the provider already did.
 			functionCalled = true
-
-			toolCalls = append(toolCalls, addToolCalls...)
 
 			return nil
 		}
@@ -346,7 +334,7 @@ func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt st
 		return streamingFunc(ctx, chunk)
 	}
 
-	_, err = c.llm.GenerateContent(ctx,
+	resp, err := c.llm.GenerateContent(ctx,
 		messages,
 		llms.WithStreamingFunc(streamingFuncWrapper),
 		//llms.WithTools(toTools(llmFunctions)),
@@ -362,10 +350,52 @@ func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt st
 	)
 
 	if errors.Is(err, context.Canceled) {
-		return toolCalls, nil
+		// The stream was cancelled, e.g. because the user spoke again: the response
+		// is incomplete, so its tool calls must not be executed.
+		return nil, nil
 	}
 
-	return toolCalls, err
+	return responseToolCalls(resp), err
+}
+
+// responseToolCalls returns the tool calls the model asked for. The provider
+// accumulates the streamed argument deltas into the completed response, unlike
+// the chunks passed to the streaming callback, which are deltas only.
+func responseToolCalls(resp *llms.ContentResponse) []llms.ToolCall {
+	if resp == nil {
+		return nil
+	}
+
+	var calls []llms.ToolCall
+	for _, choice := range resp.Choices {
+		if choice == nil {
+			continue
+		}
+
+		calls = append(calls, choice.ToolCalls...)
+	}
+
+	return calls
+}
+
+// isToolCallChunk reports whether a streamed chunk carries tool calls instead of
+// answer text. Providers pass the tool call deltas of a streamed completion as
+// JSON arrays through the streaming callback. llms.ToolCall is not used for the
+// probe: it only unmarshals the shape of a completed message, not the deltas.
+func isToolCallChunk(chunk string) bool {
+	if !strings.HasPrefix(chunk, "[{") {
+		return false
+	}
+
+	var deltas []struct {
+		Type         string `json:"type"`
+		FunctionCall *struct {
+			Name      string `json:"name"`
+			Arguments string `json:"arguments"`
+		} `json:"function"`
+	}
+
+	return json.Unmarshal([]byte(chunk), &deltas) == nil
 }
 
 /*func toTools(functions []llms.FunctionDefinition) []llms.Tool {
@@ -400,6 +430,24 @@ type reconcileError struct {
 
 func handleToolCall(ctx context.Context, toolCall llms.ToolCall, reqNum int64, fns *tools.CallLoopPreventingProvider, conv *model.Conversation, ch ResponseSink) error {
 	call := toolCall.FunctionCall
+
+	// The stored arguments must always be a JSON object: llama.cpp re-parses the
+	// arguments of every tool call in the history while it renders the chat
+	// template and answers HTTP 500 otherwise, which would make every later
+	// request fail. A provider may omit them for a tool without parameters, and
+	// a completion that hit its token limit mid call leaves a truncated string
+	// such as "{" behind.
+	switch args := strings.TrimSpace(call.Arguments); {
+	case args == "":
+		call.Arguments = "{}"
+	case !isJSONObject(args):
+		call.Arguments = "{}"
+		slog.Warn("discarding tool call with incomplete arguments", "tool", call.Name, "arguments", args)
+		conv.AddToolCallResponse(reqNum, toolCall, "ERROR: the tool call was cut off before its arguments were complete. Call it again with all required arguments filled in, or answer without calling the tool.")
+		return nil
+	default:
+		call.Arguments = args
+	}
 
 	callAllowed, err := fns.IsToolCallAllowed(call)
 	if err != nil {
@@ -509,55 +557,9 @@ func validateFunctionCallArgs(args string, paramDefinition llms.FunctionDefiniti
 	return nil
 }
 
-func mergeToolCalls(calls []aiToolCall) []aiToolCall {
-	callMap := make(map[string]aiToolCall, len(calls))
-	ids := make([]string, 0, len(calls))
-	result := make([]aiToolCall, 0, len(calls))
-
-	for _, call := range calls {
-		if call.FunctionCall == nil {
-			continue
-		}
-
-		if lastCall, ok := callMap[call.ID]; ok {
-			if lastCall.FunctionCall.Name != "" {
-				call.FunctionCall.Name = lastCall.FunctionCall.Name
-			}
-			if lastCall.FunctionCall.Arguments != "" {
-				call.FunctionCall.Arguments = lastCall.FunctionCall.Arguments
-			}
-		} else {
-			ids = append(ids, call.ID)
-		}
-
-		callMap[call.ID] = call
-	}
-
-	for _, id := range ids {
-		result = append(result, callMap[id])
-	}
-
-	return result
-}
-
-type aiToolCall struct {
-	ID           string        `json:"id"`
-	Type         string        `type:"type"`
-	FunctionCall *functionCall `json:"function,omitempty"`
-}
-
-func (c *aiToolCall) ToolCall() llms.ToolCall {
-	return llms.ToolCall{
-		ID:   c.ID,
-		Type: c.Type,
-		FunctionCall: &llms.FunctionCall{
-			Name:      c.FunctionCall.Name,
-			Arguments: c.FunctionCall.Arguments,
-		},
-	}
-}
-
-type functionCall struct {
-	Name      string `json:"name"`
-	Arguments string `Json:"arguments"`
+// isJSONObject reports whether s is a JSON object, the shape the arguments of a
+// tool call must have to be replayable in a later request.
+func isJSONObject(s string) bool {
+	var obj map[string]interface{}
+	return json.Unmarshal([]byte(s), &obj) == nil
 }

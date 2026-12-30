@@ -199,19 +199,27 @@ func sseDeltaResponse(content string) *http.Response {
 	}
 }
 
-// sseToolCallResponse builds a streaming response whose content is a tool call
+// sseToolCallResponse builds a streaming response whose delta carries a tool call
 // the chat loop will execute (causing a reconcile round-trip).
 func sseToolCallResponse(id, name, args string) *http.Response {
 	calls := []map[string]any{{
+		"index":    0,
 		"id":       id,
 		"type":     "function",
 		"function": map[string]string{"name": name, "arguments": args},
 	}}
-	b, err := json.Marshal(calls)
+	payload := map[string]any{
+		"choices": []map[string]any{{"delta": map[string]any{"tool_calls": calls}}},
+	}
+	b, err := json.Marshal(payload)
 	if err != nil {
 		panic(err)
 	}
-	return sseDeltaResponse(string(b))
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+		Body:       io.NopCloser(strings.NewReader("data: " + string(b) + "\n\ndata: [DONE]\n\n")),
+	}
 }
 
 // nonStreamingChatResponse builds a non-streaming chat completion response,
