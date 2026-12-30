@@ -31,6 +31,10 @@ build-client: generate ## Build the native client container.
 build-webui: ui/node_modules ## (Re)build the web UI only.
 	cd ui && npm run generate && npm run download-models && npm run build
 
+.PHONY: test
+test: generate ## Run the unit tests in a container (test stage of Dockerfile-client).
+	docker build --target test --progress=plain -f Dockerfile-client .
+
 download-vad-model: ## Download the silero VAD model (v5) used by the native client.
 	mkdir -p data/models
 	curl -fsSL https://github.com/snakers4/silero-vad/raw/refs/tags/$(SILERO_VAD_VERSION)/src/silero_vad/data/silero_vad.onnx > data/models/silero_vad.onnx

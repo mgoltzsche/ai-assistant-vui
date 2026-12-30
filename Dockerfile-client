@@ -39,6 +39,15 @@ ENV C_INCLUDE_PATH="/opt/onnxruntime/include" \
 RUN go build -o ai-assistant-vui-client -ldflags '-s -w' ./cmd/ai-assistant-vui-client
 
 
+# Runs the unit tests for the whole repo (used by CI). Reuses the build
+# dependencies of the client stage so they are defined only once.
+FROM client AS test
+COPY . /build
+# The test binaries link libonnxruntime via the runpath of the final image, which doesn't exist in this stage.
+ENV LD_LIBRARY_PATH=/opt/onnxruntime/lib
+RUN go test ./...
+
+
 FROM debian:12-slim
 RUN set -ex; \
 	apt-get update && apt-get upgrade -y; \

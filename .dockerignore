@@ -2,4 +2,6 @@
 /ui/dist
 /cmd/*/*
 !/cmd/*/*.go
+/build
+/data
 

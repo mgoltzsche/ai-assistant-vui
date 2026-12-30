@@ -95,7 +95,7 @@ func printAvailableDevices() {
 	if err != nil {
 		slog.Warn(fmt.Sprintf("get available audio devices: %s\n", err))
 	}
-	fmt.Fprintln(os.Stderr, "\nAvailable audio devices:\n")
+	fmt.Fprintf(os.Stderr, "\nAvailable audio devices:\n")
 	format := "%2s  %-55s  %2s  %3s  %s\n"
 	fmt.Fprintf(os.Stderr, format, "ID", "NAME", "IN", "OUT", "SAMPLERATE")
 	for i, device := range devices {

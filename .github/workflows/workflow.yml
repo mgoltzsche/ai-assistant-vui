@@ -45,11 +45,9 @@ jobs:
       with:
         github-release-enabled: false # The release is created in the publish job after the images were published
 
-    - name: Generate code
-      run: make generate
-
+    # Runs make generate first, which also produces internal/generated for the artifact below
     - name: Run unit tests
-      run: go test ./...
+      run: make test
 
     # internal/generated is gitignored and required by the Dockerfile builds
     - name: Upload generated code
