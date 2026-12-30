@@ -61,8 +61,9 @@ services:
       # instances, which inherit this environment.
       LLAMA_CACHE: /models
     networks: [voice]
-    # All three models stay resident: chat ~1.2 GB (Qwen3-1.7B Q4) + ASR ~0.7 GB
-    # (Qwen3-ASR-0.6B) + TTS ~0.6 GB (Kokoro-82M), plus KV caches and overhead.
+    # All three models stay resident, and the KV caches cost more than the
+    # weights: each preset pins a cache sized by its context length (the "c"
+    # keys in compose/models.ini); all three need ~2.9 GB in total.
     mem_limit: ${LLM_MEM_LIMIT:-6144m}
     healthcheck:
       # The router answers /health as soon as it is up, before any model is

@@ -62,9 +62,16 @@ trigger_model() {
       "http://127.0.0.1:11434/models/load" >/dev/null 2>&1 || true
 }
 
+# How often the router reported an instance of this preset dying. llama.cpp
+# reports a signal-killed child as "exited with status 1", with no other trace.
+crash_count() {
+  docker logs va-llm 2>&1 | grep -c "instance name=$1 exited with status" || true
+}
+
 # Keep the names in sync with compose/models.ini.
 wait_model() {
-  local model="$1" timeout="${2:-3600}" waited=0 state
+  local model="$1" timeout="${2:-3600}" waited=0 state crashes baseline
+  baseline=$(crash_count "$model")
   printf '  waiting on model %s ' "$model"
   trigger_model "$model"
   while :; do
@@ -72,6 +79,17 @@ wait_model() {
     if [ "$state" = "loaded" ]; then echo "loaded"; return 0; fi
     # A model whose download failed is never retried by the router; nudge it.
     [ "$state" = "failed" ] && trigger_model "$model"
+    # An instance that keeps dying never loads. One crash is tolerated: the
+    # nudge above recovers an interrupted download.
+    crashes=$(crash_count "$model")
+    if (( crashes >= baseline + 2 )); then
+      echo
+      docker logs va-llm 2>&1 | grep "instance name=$model exited with status" |
+          tail -2 | sed 's/^/    /'
+      echo "  model $model died while loading: status 1 means it was killed by a"
+      echo "  signal, usually the memory limit (see 'c' in compose/models.ini)"
+      return 1
+    fi
     if (( waited >= timeout )); then
       echo "still '${state:-unknown}' after ${timeout}s -- check 'docker logs va-llm'"
       return 1
