@@ -44,6 +44,8 @@ func FromFile(path string) (Configuration, error) {
 		"maxToolResultsTotalChars": func() { cfg.MaxToolResultsTotalChars = DefaultMaxToolResultsTotalChars },
 		"maxCompletionTokens":      func() { cfg.MaxCompletionTokens = DefaultMaxCompletionTokens },
 		"compactionRetries":        func() { cfg.CompactionRetries = DefaultCompactionRetries },
+		// Answers are spoken in their own language unless the config opts out via "ttsLangDetect: false".
+		"ttsLangDetect": func() { cfg.TTSLangDetect = true },
 		// The status prefill is on unless the config opts out via "status: {enabled: false}".
 		"status": func() { cfg.Status.Enabled = true },
 	}

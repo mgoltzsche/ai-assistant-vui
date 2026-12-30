@@ -14,6 +14,7 @@ require (
 	github.com/gordonklaus/portaudio v0.0.0-20261121085658-afc58c9e4446
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/orcaman/writerseeker v0.0.0-20200621085525-1d3f536ff85e
+	github.com/rylans/getlang v0.0.0-20201227074721-9e7f44ff8aa0
 	github.com/streamer45/silero-vad-go v0.2.1
 	github.com/stretchr/testify v1.12.1
 	github.com/tmc/langchaingo v0.1.18
@@ -35,5 +36,6 @@ require (
 	golang.org/x/oauth2 v0.36.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 )

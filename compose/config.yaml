@@ -12,6 +12,15 @@ ttsModel: tts
 # Kokoro voice name; GET /props on the llm service lists them (af_* = American
 # English). Leave empty to use the model's first voice.
 ttsVoice: af_heart
+# Language of the synthesized speech, sent as the "lang" parameter of the speech
+# request. The Kokoro preset above speaks English only, so this stays empty and
+# the model default applies. A multilingual preset needs it: Qwen3-TTS accepts
+# zh, en, de, it, pt, es, ja, ko, fr and ru.
+#ttsLang: de
+# Speak each answer in the language it is written in, falling back to ttsLang for
+# answers too short or too ambiguous to classify. Defaults to true; without a
+# ttsLang no language is ever sent, so this has no effect.
+#ttsLangDetect: true
 chatModel: qwen3
 temperature: 0
 wakeWord: Hey Jarvis

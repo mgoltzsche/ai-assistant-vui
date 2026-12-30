@@ -36,6 +36,8 @@ func main() {
 	flag.StringVar(&cfg.STTModel, "stt-model", cfg.STTModel, "name of the STT model to use")
 	flag.StringVar(&cfg.TTSModel, "tts-model", cfg.TTSModel, "name of the TTS model to use")
 	flag.StringVar(&cfg.TTSVoice, "tts-voice", cfg.TTSVoice, "voice to use for TTS (e.g. speaker name or reference audio path depending on model)")
+	flag.StringVar(&cfg.TTSLang, "tts-lang", cfg.TTSLang, "default language of the synthesized speech (e.g. de), empty leaves it to the model")
+	flag.BoolVar(&cfg.TTSLangDetect, "tts-lang-detect", cfg.TTSLangDetect, "speak each answer in its own language, falling back to the default language (needs tts-lang)")
 	flag.StringVar(&cfg.ChatModel, "chat-model", cfg.ChatModel, "name of the chat model to use")
 	flag.Float64Var(&cfg.Temperature, "temperature", cfg.Temperature, "temperature parameter for the chat LLM")
 	flag.StringVar(&cfg.WakeWord, "wake-word", cfg.WakeWord, "word used to address the assistent (needs to be recognized by whisper)")

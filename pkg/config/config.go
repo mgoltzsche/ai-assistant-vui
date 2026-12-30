@@ -56,6 +56,8 @@ type Configuration struct {
 	STTModel                 string               `json:"sttModel,omitempty"`
 	TTSModel                 string               `json:"ttsModel,omitempty"`
 	TTSVoice                 string               `json:"ttsVoice,omitempty"`
+	TTSLang                  string               `json:"ttsLang,omitempty"`       // Default language of the synthesized speech, sent as the "lang" parameter, e.g. "de". Empty omits the parameter and leaves it to the model.
+	TTSLangDetect            bool                 `json:"ttsLangDetect,omitempty"` // Detects the language of each answer and speaks that instead of ttsLang, which then only serves as fallback. Defaults to true when unset, has no effect while ttsLang is empty.
 	ChatModel                string               `json:"chatModel,omitempty"`
 	Temperature              float64              `json:"temperature,omitempty"`
 	WakeWord                 string               `json:"wakeWord,omitempty"`

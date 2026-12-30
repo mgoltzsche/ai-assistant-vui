@@ -10,6 +10,11 @@ ttsModel: voice-en-us-amy-low
 #ttsModel: qwen3-tts-cpp-customvoice
 # voices for qwen3-tts-cpp-customvoice: serena, vivian, uncle_fu, ryan, aiden, ono_anna, sohee, eric, dylan
 #ttsVoice: serena
+# language of the synthesized speech, sent as the "lang" parameter (e.g. de)
+# empty leaves it to the model; qwen3-tts accepts: zh en de it pt es ja ko fr ru
+#ttsLang: en
+# speak each answer in its own language, falling back to ttsLang (defaults to true)
+#ttsLangDetect: true
 temperature: 0
 wakeWord: Hey Jarvis
 

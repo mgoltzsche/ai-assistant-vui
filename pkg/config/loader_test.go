@@ -49,6 +49,30 @@ func TestFromFileTopicFadeDuration(t *testing.T) {
 	}
 }
 
+func TestFromFileTTSLanguage(t *testing.T) {
+	t.Run("detection defaults to on, no language is configured by default", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(path, []byte("serverURL: http://localhost:8080\n"), 0600))
+
+		cfg, err := FromFile(path)
+		require.NoError(t, err)
+
+		assert.Equal(t, "", cfg.TTSLang)
+		assert.True(t, cfg.TTSLangDetect)
+	})
+
+	t.Run("explicit values and disabling", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(path, []byte("ttsLang: de\nttsLangDetect: false\n"), 0600))
+
+		cfg, err := FromFile(path)
+		require.NoError(t, err)
+
+		assert.Equal(t, "de", cfg.TTSLang)
+		assert.False(t, cfg.TTSLangDetect)
+	})
+}
+
 func TestFromFileSizeLimitDefaults(t *testing.T) {
 	t.Run("defaults applied when unset", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "config.yaml")
