@@ -7,3 +7,4 @@
 
 /data
 /ui/public/models/
+.env.local

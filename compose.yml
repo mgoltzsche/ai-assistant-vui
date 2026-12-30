@@ -1,0 +1,129 @@
+# Fully local voice assistant for a Raspberry Pi 5 (64-bit OS).
+#
+# Runtime posture: nothing in this file needs the internet after the models
+# have been seeded. The llama.cpp server runs with --offline, so a missing
+# model fails the request rather than triggering a surprise download.
+#
+#   one-time seeding:  make download-models   (./seed.sh, needs internet)
+#   build the image:   make build-server      (regenerates the protobuf stubs)
+#   normal operation:  make start             (or: docker compose up -d)
+#
+# The assistant (ai-assistant-vui-server) runs as orchestrator and speaks the
+# OpenAI API to the llama.cpp service below: chat via /v1/chat/completions,
+# STT via /v1/audio/transcriptions and TTS via /v1/audio/speech.
+# llama.cpp serves all three from one port in router mode; the model names are
+# defined in compose/models.ini and referenced by compose/config.yaml.
+
+name: voice-assistant
+
+x-logging: &logging
+  # Voice inference is chatty; keep the SD card from filling up with logs.
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "2"
+
+services:
+  # --- Language model + speech recognition + speech synthesis ------------------
+  # llama.cpp's OpenAI-compatible HTTP server in router mode: one port, one API
+  # key, one process per model (chat / ASR / TTS), routed by the "model" field
+  # of each request. The GGUFs are pulled from Hugging Face into llm-data during
+  # seeding (make download-models); at runtime --offline refuses network access.
+  llm:
+    image: samueltallet/alpine-llama-cpp-server:b13085${LLAMA_CPP_SERVER_TAG_SUFFIX:-}
+    container_name: va-llm
+    restart: unless-stopped
+    # The image's CMD just runs llama-server; replace it to start the router
+    # without a model of its own. --models-preset defines the named models.
+    command:
+      - /opt/llama.cpp/llama-server
+      - --no-ui
+      - --offline
+      - --models-preset
+      - /etc/llama/models.ini
+      # Three presets, each preloaded by load-on-startup in models.ini. Keep this
+      # at or above the number of preloaded presets: the router exits at startup
+      # if more models want to load on startup than this limit allows.
+      - --models-max
+      - "3"
+    volumes:
+      - llm-data:/models
+      - ./compose/models.ini:/etc/llama/models.ini:ro
+    ports:
+      - "${LAN_BIND:-0.0.0.0}:11434:11434"
+    environment:
+      # Bearer token clients must send to /v1. Set your own strong key in .env.
+      LLAMA_API_KEY: ${LLM_API_KEY:-sk-xxxx}
+      LLAMA_ARG_HOST: "::"
+      LLAMA_ARG_PORT: "11434"
+      # Hugging Face download cache; shared by the router and its model
+      # instances, which inherit this environment.
+      LLAMA_CACHE: /models
+    networks: [voice]
+    # All three models stay resident: chat ~1.2 GB (Qwen3-1.7B Q4) + ASR ~0.7 GB
+    # (Qwen3-ASR-0.6B) + TTS ~0.6 GB (Kokoro-82M), plus KV caches and overhead.
+    mem_limit: ${LLM_MEM_LIMIT:-6144m}
+    healthcheck:
+      # The router answers /health as soon as it is up, before any model is
+      # loaded; the presets from compose/models.ini are downloaded and loaded
+      # as it starts (load-on-startup), which takes minutes on first seeding.
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:11434/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 2m
+    <<: *logging
+
+  # --- Assistant (orchestrator) --------------------
+  # The AI Assistant VUI server: web app + protobuf-over-websocket audio API.
+  # Clients (browser at https://<host>:8443, cmd/ai-assistant-vui-client)
+  # connect here; the assistant itself calls the llm service above.
+  #
+  # The image is built from Dockerfile-server. Build it with `make build-server`
+  # (it regenerates the protobuf stubs, which are not committed) or run
+  # `make generate` before a plain `docker compose build`.
+  assistant:
+    image: ai-assistant-vui-server
+    container_name: va-assistant
+    restart: unless-stopped
+    # Self-signed TLS: browsers only allow microphone access on https (or
+    # localhost), and the native client expects wss://.
+    command: ["--tls"]
+    volumes:
+      # Tools and MCP servers run as sibling containers (see compose/config.yaml
+      # and tools.yaml); drop this mount if you remove them from the config.
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Compose-specific assistant config (model names, wake word, prompts).
+      - ./compose/config.yaml:/etc/ai-assistant-vui/config.yaml:ro
+    environment:
+      - TZ=${TZ:-Etc/UTC}
+      # Bearer token the assistant sends to the llm service. The config file
+      # cannot read env vars, so the secret is wired in here instead; keep it in
+      # sync with LLM_API_KEY above (both default to sk-xxxx).
+      - VUI_API_KEY=${LLM_API_KEY:-sk-xxxx}
+    ports:
+      - "${LAN_BIND:-0.0.0.0}:8443:8443"
+    networks: [voice]
+    depends_on:
+      # service_started, not service_healthy: the router answers /health before
+      # its models are loaded, and load-on-startup can take minutes on a cold
+      # cache. Requests that arrive meanwhile make the router wait for the model.
+      llm:
+        condition: service_started
+    mem_limit: 512m
+    healthcheck:
+      # No dedicated endpoint; the web app index proves the server is up.
+      test: ["CMD", "wget", "-qO-", "--no-check-certificate", "https://127.0.0.1:8443/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    <<: *logging
+
+networks:
+  voice:
+    driver: bridge
+
+volumes:
+  llm-data:

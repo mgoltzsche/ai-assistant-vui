@@ -1,0 +1,21 @@
+# One-time override: fetch the models into the llm-data volume, then throw it away.
+#
+#   ./seed.sh            # does this for you and waits until all models are loaded
+#   docker compose -f compose.yml -f compose.seed.yml up -d llm
+#
+# Only difference from the runtime file: the --offline flag is gone, so missing
+# models are downloaded from Hugging Face instead of being a fatal error.
+
+services:
+  llm:
+    # Keep this in sync with the llm service in compose.yml: a compose override
+    # replaces the whole command, so anything added there has to be added here
+    # too. The only intended difference is the missing --offline flag, which lets
+    # the router download the presets listed in compose/models.ini.
+    command:
+      - /opt/llama.cpp/llama-server
+      - --no-ui
+      - --models-preset
+      - /etc/llama/models.ini
+      - --models-max
+      - "3"

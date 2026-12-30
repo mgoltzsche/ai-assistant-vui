@@ -11,6 +11,9 @@ PROTOC_GEN_GO=$(BIN_DIR)/protoc-gen-go
 PROTOC_GEN_GO_VERSION=v1.36.12
 SILERO_VAD_VERSION=v5.1.2
 
+ENV_FILES := --env-file .env $(if $(wildcard .env.local),--env-file .env.local,)
+COMPOSE := docker compose $(ENV_FILES)
+
 
 all: help
 
@@ -69,6 +72,24 @@ clean: ## Delete build artifacts from repo dir.
 
 render-diagrams: ## Render PNGs from PlantUML diagrams.
 	docker run --rm -v "`pwd`/docs:/data" plantuml/plantuml:1.2025 *.puml
+
+##@ Deployment
+
+.PHONY: download-models
+download-models: ## Downloads models.
+	./seed.sh
+
+.PHONY: start
+start: ## Start the compose stack in offline mode.
+	$(COMPOSE) up -d
+
+.PHONY: stop
+stop: ## Stop the compose stack.
+	$(COMPOSE) down
+
+.PHONY: wipe
+wipe: ## Shutdown compose stack & wipe all data.
+	$(COMPOSE) down --remove-orphans -v
 
 ##@ General
 

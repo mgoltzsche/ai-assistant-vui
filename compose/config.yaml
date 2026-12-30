@@ -1,0 +1,52 @@
+# Assistant configuration for the compose stack.
+#
+# Mounted read-only into the ai-assistant-vui-server container at
+# /etc/ai-assistant-vui/config.yaml (see the assistant service in compose.yml).
+# The model names refer to the llama.cpp router presets in compose/models.ini.
+# The API key is deliberately not here: it is passed via the VUI_API_KEY
+# environment variable so the secret can stay in .env / .env.local.
+serverURL: http://llm:11434
+minVolume: 450
+sttModel: asr
+ttsModel: tts
+# Kokoro voice name; GET /props on the llm service lists them (af_* = American
+# English). Leave empty to use the model's first voice.
+ttsVoice: af_heart
+chatModel: qwen3
+temperature: 0
+wakeWord: Hey Jarvis
+
+# Sound that acknowledges a recognized request. It is generated programmatically,
+# no audio files are needed. Note that a notification delays the response by its
+# own length, so short sounds feel snappier. See config.yaml for all options.
+notification:
+  sound: wood-tick
+  # Volume between 0 and 1, relative to the level the selected sound was tuned at.
+  #volume: 0.5
+
+# Injects fresh status (current time) into every request as a synthetic
+# get_status tool call + result, so the model answers time questions without a
+# tool round-trip. Set enabled: false to turn it off.
+status:
+  enabled: true
+  prompt: The current time is provided automatically as a 'get_status' tool result before your first answer. Never call 'get_status' to answer a question about the time, call it only when you need the time after using another tool.
+  timeFormat: "3:04 PM on Monday, January 2, 2006"
+
+introPrompt: Initially, start the conversation by asking the user how you can help them and explain that she must say '{wakeWord}' in order to address you.
+
+prompt:
+- |
+  You are a helpful assistant.
+  The user addresses you by saying "{wakeWord}".
+  You are interacting with the user via STT and TTS technology: your response is only read aloud. Always respond in plain text that can be spoken verbatim. Never use emoji, emoticons or Markdown.
+
+mcpServers:
+  tool-containers:
+    command: /tool-containers-mcp
+    args:
+      - --config=/etc/tool-containers-mcp/tools.yaml
+
+tools:
+- mcpServer: tool-containers
+  #allow:
+  #- wikipedia

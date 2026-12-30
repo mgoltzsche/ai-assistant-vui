@@ -122,6 +122,43 @@ The web app runs wake word detection in the browser using the pre-trained [openW
 The model files are downloaded into `ui/public/models/` during the web UI build (`npm run download-models` in the [`ui/`](./ui) directory).
 To use a different or [self-trained](https://github.com/dscripka/openWakeWord/blob/main/docs/custom_verifier_models.md) wake word model, drop its `.onnx` file into `ui/public/models/`, add it to `WAKE_WORD_MODELS` in [`ui/src/wakeword.js`](./ui/src/wakeword.js) and set the `wakeWord` in [`config.yaml`](./config.yaml) accordingly.
 
+## Run as a fully local compose stack
+
+Alternatively, [`compose.yml`](./compose.yml) runs the server together with a
+[llama.cpp](https://github.com/ggml-org/llama.cpp) HTTP server that serves chat,
+speech recognition (Qwen3-ASR) and speech synthesis (Kokoro) behind a single
+OpenAI-compatible API - tuned for CPU-only boards such as a Raspberry Pi 5 and
+fully offline after the initial seeding.
+
+1) Seed the models once (the only step that needs internet, ~2.5 GB of GGUFs):
+```sh
+cp .env.local.example .env.local   # optional: API key, bind address, hardware tweaks
+make download-models               # runs ./seed.sh and waits until all models are loaded
+```
+
+2) Build the server image and start the stack:
+```sh
+make build-server
+make start                         # docker compose up -d
+```
+
+Now browse the web app at [https://localhost:8443](https://localhost:8443)
+(self-signed certificate) or point the native client at `wss://localhost:8443`.
+
+The served models and their Hugging Face repos are defined in
+[`compose/models.ini`](./compose/models.ini) - llama.cpp runs in router mode and
+routes each request by its `model` field. Every preset is preloaded while the
+router starts (`load-on-startup`), which is what downloads the GGUFs during
+seeding and keeps the first spoken answer from paying a cold start. The
+assistant's model names, wake word and prompts are in
+[`compose/config.yaml`](./compose/config.yaml); keep the model names (`qwen3`,
+`asr`, `tts`) in sync between the two files. At runtime the llama.cpp server runs
+with `--offline`, so a model that was not seeded fails the request instead of
+downloading; `docker logs va-llm` then shows
+`exactly one out metadata, path_model, and file must be defined`. See
+[`.env`](./.env) and [`.env.local.example`](./.env.local.example) for the
+remaining knobs (API key, memory budget, bind address).
+
 ## Implementation details
 
 The application is written in Go, leveraging its static typing and concurrency features.
