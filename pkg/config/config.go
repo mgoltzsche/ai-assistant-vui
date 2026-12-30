@@ -16,7 +16,7 @@ const DefaultTopicFadeDuration = Duration(30 * time.Minute)
 const (
 	DefaultMaxToolResultChars       = 2000
 	DefaultMaxToolResultsTotalChars = 6000
-	DefaultMaxCompletionTokens      = 512
+	DefaultMaxCompletionTokens      = 1024
 	DefaultCompactionRetries        = 3
 )
 

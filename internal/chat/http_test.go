@@ -1,9 +1,12 @@
 package chat
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -39,6 +42,72 @@ func TestStatusErrorDoer(t *testing.T) {
 		require.NoError(t, err)
 		defer resp.Body.Close()
 		assert.Equal(t, http.StatusOK, resp.StatusCode)
+	})
+}
+
+func TestChatTemplateKwargsDoer(t *testing.T) {
+	kwargs := map[string]any{"enable_thinking": false}
+
+	t.Run("adds the kwargs to a chat completion body", func(t *testing.T) {
+		var received string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			b, _ := io.ReadAll(r.Body)
+			received = string(b)
+		}))
+		defer srv.Close()
+
+		req, err := http.NewRequest(http.MethodPost, srv.URL, strings.NewReader(`{"model":"qwen3","messages":[]}`))
+		require.NoError(t, err)
+
+		_, err = (&chatTemplateKwargsDoer{delegate: srv.Client(), kwargs: kwargs}).Do(req)
+		require.NoError(t, err)
+
+		var payload struct {
+			Model              string         `json:"model"`
+			ChatTemplateKwargs map[string]any `json:"chat_template_kwargs"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(received), &payload))
+		assert.Equal(t, "qwen3", payload.Model, "the original body must survive")
+		assert.Equal(t, false, payload.ChatTemplateKwargs["enable_thinking"])
+	})
+
+	t.Run("keeps keys that are already set", func(t *testing.T) {
+		var received string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			b, _ := io.ReadAll(r.Body)
+			received = string(b)
+		}))
+		defer srv.Close()
+
+		req, err := http.NewRequest(http.MethodPost, srv.URL,
+			strings.NewReader(`{"chat_template_kwargs":{"enable_thinking":true}}`))
+		require.NoError(t, err)
+
+		_, err = (&chatTemplateKwargsDoer{delegate: srv.Client(), kwargs: kwargs}).Do(req)
+		require.NoError(t, err)
+
+		var payload struct {
+			ChatTemplateKwargs map[string]any `json:"chat_template_kwargs"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(received), &payload))
+		assert.Equal(t, true, payload.ChatTemplateKwargs["enable_thinking"], "an explicit value must not be overridden")
+	})
+
+	t.Run("leaves a body that is not a JSON object untouched", func(t *testing.T) {
+		var received string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			b, _ := io.ReadAll(r.Body)
+			received = string(b)
+		}))
+		defer srv.Close()
+
+		req, err := http.NewRequest(http.MethodPost, srv.URL, strings.NewReader("not-json"))
+		require.NoError(t, err)
+
+		_, err = (&chatTemplateKwargsDoer{delegate: srv.Client(), kwargs: kwargs}).Do(req)
+		require.NoError(t, err)
+
+		assert.Equal(t, "not-json", received)
 	})
 }
 

@@ -1,12 +1,74 @@
 package chat
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 )
+
+// chatTemplateKwargs is merged into the "chat_template_kwargs" of every chat
+// completion. llama.cpp reads them while it renders the chat template and
+// ignores the "metadata" alternative; other providers ignore the field itself.
+// Keeping thinking off matters because reasoning counts against the completion
+// token limit, so a thinking model can use the whole budget before emitting
+// the tool call it announced.
+var chatTemplateKwargs = map[string]any{"enable_thinking": false}
+
+// chatTemplateKwargsDoer injects chatTemplateKwargs into the request body.
+type chatTemplateKwargsDoer struct {
+	delegate HTTPDoer
+	kwargs   map[string]any
+}
+
+func (d *chatTemplateKwargsDoer) Do(req *http.Request) (*http.Response, error) {
+	if req.Body != nil && req.ContentLength != 0 {
+		body, err := io.ReadAll(req.Body)
+		req.Body.Close()
+		if err != nil {
+			return nil, fmt.Errorf("read request body: %w", err)
+		}
+
+		if patched, ok := withChatTemplateKwargs(body, d.kwargs); ok {
+			body = patched
+		}
+
+		req.Body = io.NopCloser(bytes.NewReader(body))
+		req.ContentLength = int64(len(body))
+	}
+
+	return d.delegate.Do(req)
+}
+
+// withChatTemplateKwargs merges kwargs into the body's "chat_template_kwargs"
+// without overriding keys already set. It reports false for a non-JSON body.
+func withChatTemplateKwargs(body []byte, kwargs map[string]any) ([]byte, bool) {
+	var payload map[string]any
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, false
+	}
+
+	merged, _ := payload["chat_template_kwargs"].(map[string]any)
+	if merged == nil {
+		merged = map[string]any{}
+	}
+	for name, value := range kwargs {
+		if _, set := merged[name]; !set {
+			merged[name] = value
+		}
+	}
+	payload["chat_template_kwargs"] = merged
+
+	patched, err := json.Marshal(payload)
+	if err != nil {
+		return nil, false
+	}
+
+	return patched, true
+}
 
 // statusError is returned by statusErrorDoer for non-2xx responses
 // in order to allow error classification in the completion retry loop.

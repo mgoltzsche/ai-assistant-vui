@@ -83,7 +83,10 @@ func (c *LLM) ensureLLM() error {
 
 	httpClient := HTTPDoer(c.HTTPClient)
 	if httpClient != nil {
-		httpClient = &statusErrorDoer{delegate: c.HTTPClient}
+		httpClient = &chatTemplateKwargsDoer{
+			delegate: &statusErrorDoer{delegate: c.HTTPClient},
+			kwargs:   chatTemplateKwargs,
+		}
 	}
 	llm, err := openai.New(
 		openai.WithHTTPClient(httpClient),
@@ -333,10 +336,6 @@ func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt st
 		llms.WithFrequencyPenalty(c.FrequencyPenalty),
 		llms.WithMaxTokens(c.MaxTokens),
 		llms.WithPromptCaching(true),
-		llms.WithThinkingMode(llms.ThinkingModeNone),
-		llms.WithMetadata(map[string]any{
-			"enable_thinking": "false",
-		}),
 	)
 
 	if errors.Is(err, context.Canceled) {
@@ -345,7 +344,25 @@ func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt st
 		return nil, nil
 	}
 
+	warnOnTruncatedCompletion(resp, c.MaxTokens)
+
 	return responseToolCalls(resp), err
+}
+
+// warnOnTruncatedCompletion logs completions that hit the completion token
+// limit: they end mid answer or mid tool call, and a tool call whose arguments
+// were cut off is discarded later as incomplete.
+func warnOnTruncatedCompletion(resp *llms.ContentResponse, maxTokens int) {
+	if resp == nil {
+		return
+	}
+
+	for _, choice := range resp.Choices {
+		if choice != nil && choice.StopReason == "length" {
+			slog.Warn("chat completion hit the completion token limit, the answer or tool call may be cut off",
+				"maxCompletionTokens", maxTokens)
+		}
+	}
 }
 
 // responseToolCalls returns the tool calls the model asked for. The provider
