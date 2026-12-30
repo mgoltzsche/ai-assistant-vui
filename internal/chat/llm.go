@@ -62,10 +62,9 @@ type TransientMessages struct {
 type LLM struct {
 	LLMConfig
 
-	Temperature         float64
-	FrequencyPenalty    float64
-	MaxTokens           int
-	MaxTurns            int
+	Temperature float64
+	MaxTokens   int
+	MaxTurns    int
 
 	llm llms.LLM
 }
@@ -333,7 +332,6 @@ func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt st
 		//llms.WithTools(toTools(llmFunctions)),
 		llms.WithFunctions(llmFunctions),
 		llms.WithTemperature(c.Temperature),
-		llms.WithFrequencyPenalty(c.FrequencyPenalty),
 		llms.WithMaxTokens(c.MaxTokens),
 		llms.WithPromptCaching(true),
 	)
