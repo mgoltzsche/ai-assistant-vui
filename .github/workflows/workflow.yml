@@ -161,7 +161,9 @@ jobs:
         - \`${REGISTRY}/${GITHUB_REPOSITORY}-client:${VERSION}\` (linux/amd64, linux/arm64)
         - \`${REGISTRY}/${GITHUB_REPOSITORY}-server:${VERSION}\` (linux/amd64, linux/arm64)"
         # The tag v${VERSION} was already pushed by mgoltzsche/conventional-release in the prepare job
+        # This job has no checkout step, so gh cannot infer the repo from git; pass it explicitly
         gh release create "v${VERSION}" \
+          --repo "${GITHUB_REPOSITORY}" \
           --title "v${VERSION}" \
           --notes "$notes" \
           --latest
