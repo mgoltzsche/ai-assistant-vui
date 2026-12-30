@@ -107,16 +107,6 @@ func (c *LLM) ChatCompletion(ctx context.Context, reqNum int64, systemPrompt str
 		return err
 	}
 
-	if len(fn) > 0 {
-		// Add an answer function when there are functions defined.
-		// This is because the LLM tries to call it anyway and returns an error if the function doesn't exist.
-		// It happens since using LocalAI 4 and qwen3.
-		fn = append(fn, &answerTool{
-			RequestNum: reqNum,
-			Ch:         ch,
-		})
-	}
-
 	// TODO: align [SAY]
 	fns := tools.NewCallLoopPreventingProvider(fn)
 	// TODO: add function to let the LLM say something to the user while using tools?
@@ -459,16 +449,14 @@ func handleToolCall(ctx context.Context, toolCall llms.ToolCall, reqNum int64, f
 		return fmt.Errorf("repeating tool call %q is not allowed", call.Name)
 	}
 
-	if toolCall.FunctionCall.Name != "answer" {
-		infos := []string{fmt.Sprintf("Let me use my %q tool.", call.Name)}
-		for _, sentence := range infos {
-			ch.Send(ResponseChunk{
-				Type:       model.MessageTypeChunk,
-				RequestNum: reqNum,
-				Text:       sentence,
-				UserOnly:   true,
-			})
-		}
+	infos := []string{fmt.Sprintf("Let me use my %q tool.", call.Name)}
+	for _, sentence := range infos {
+		ch.Send(ResponseChunk{
+			Type:       model.MessageTypeChunk,
+			RequestNum: reqNum,
+			Text:       sentence,
+			UserOnly:   true,
+		})
 	}
 
 	result, err := callTool(ctx, toolCall, fns)
