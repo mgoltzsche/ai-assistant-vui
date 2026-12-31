@@ -5,29 +5,29 @@
 # The model names refer to the llama.cpp router presets in compose/models.ini.
 # The API key is deliberately not here: it is passed via the VUI_API_KEY
 # environment variable so the secret can stay in .env / .env.local.
-serverURL: http://llm:11434
-minVolume: 450
-sttModel: asr
-ttsModel: tts
-# TTS voice name; GET /props on the llm service lists them. The Phonon preset
-# ships one voice, `default`. Leave empty to use the model's first voice.
-# Overridden by TTS_VOICE in .env when that is set.
-ttsVoice: default
-# Language of the synthesized speech, sent as the "lang" parameter of the speech
-# request. The Phonon preset (phonon-31m-en) speaks English only; a multilingual
-# Phonon checkpoint (en, de, fr, es, pt) exists but llama.cpp has no GGUF
-# conversion of it yet. Qwen3-TTS accepts zh, en, de, it, pt, es, ja, ko, fr, ru.
-# This is set from .env (TTS_LANG, default en) and left commented here -
-# uncomment it only to pin a language in the config file.
-#ttsLang: en
-# Speak each answer in the language it is written in, falling back to ttsLang for
-# answers too short or too ambiguous to classify. Defaults to true; without a
-# ttsLang no language is ever sent, so this has no effect.
-# Overridden by TTS_LANG_DETECT in .env when that is set.
-#ttsLangDetect: true
-chatModel: qwen3
-temperature: 0
+serverURL: http://llm:11434/v1
 wakeWord: Hey Jarvis
+
+stt:
+  model: asr
+  minVolume: 450
+
+chat:
+  model: qwen3
+  temperature: 0
+
+tts:
+  model: tts
+  # TTS voice name. Leave empty to use the model's first voice.
+  # Overridden by TTS_VOICE in .env when that is set.
+  voice: default
+  # Language of the synthesized speech, sent as the "lang" parameter of the speech request.
+  lang: en
+  # Speak each answer in the language it is written in, falling back to `lang` for
+  # answers too short or too ambiguous to classify.
+  # Without a tts.lang no language is ever sent, so this has no effect.
+  # Overridden by TTS_LANG_DETECT in .env when that is set.
+  langDetect: true
 
 # Sound that acknowledges a recognized request. It is generated programmatically,
 # no audio files are needed. Note that a notification delays the response by its

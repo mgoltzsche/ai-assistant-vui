@@ -30,11 +30,11 @@ func main() {
 	tlsKey := ""
 
 	flag.Var(configFlag, "config", "Path to the configuration file")
-	flag.StringVar(&cfg.ServerURL, "server-url", cfg.ServerURL, "URL pointing to the OpenAI API server that runs the LLM")
+	flag.StringVar(&cfg.ServerURL, "server-url", cfg.ServerURL, "URL of the OpenAI API server that runs the LLM, including the /v1 path")
 	flag.StringVar(&cfg.APIKey, "api-key", cfg.APIKey, "API key sent as bearer token to the OpenAI API server")
-	flag.StringVar(&cfg.TTSVoice, "tts-voice", cfg.TTSVoice, "voice to use for TTS (e.g. speaker name or reference audio path depending on model)")
-	flag.StringVar(&cfg.TTSLang, "tts-lang", cfg.TTSLang, "default language of the synthesized speech (e.g. de), empty leaves it to the model")
-	flag.BoolVar(&cfg.TTSLangDetect, "tts-lang-detect", cfg.TTSLangDetect, "speak each answer in its own language, falling back to the default language (needs tts-lang)")
+	flag.StringVar(&cfg.TTS.Voice, "tts-voice", cfg.TTS.Voice, "voice to use for TTS (e.g. speaker name or reference audio path depending on model)")
+	flag.StringVar(&cfg.TTS.Lang, "tts-lang", cfg.TTS.Lang, "default language of the synthesized speech (e.g. de), empty leaves it to the model")
+	flag.BoolVar(&cfg.TTS.LangDetect, "tts-lang-detect", cfg.TTS.LangDetect, "speak each answer in its own language, falling back to the default language (needs tts-lang)")
 	flag.StringVar(&listenAddr, "listen", listenAddr, "Address the server should listen on")
 	flag.StringVar(&webDir, "web-dir", webDir, "Path to the web UI directory")
 	flag.BoolVar(&tlsEnabled, "tls", tlsEnabled, "Serve securely via HTTPS/TLS")

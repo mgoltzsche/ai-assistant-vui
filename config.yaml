@@ -1,22 +1,28 @@
-serverURL: http://localhost:8080
+serverURL: http://localhost:8080/v1
 apiKey: fake
-minVolume: 450
-vadEnabled: true
-vadModelPath: /models/silero_vad.onnx
-sttModel: whisper-1
-chatModel: qwen3-4b
-#ttsModel: vibevoice-cpp
-ttsModel: voice-en-us-amy-low
-#ttsModel: qwen3-tts-cpp-customvoice
-# voices for qwen3-tts-cpp-customvoice: serena, vivian, uncle_fu, ryan, aiden, ono_anna, sohee, eric, dylan
-#ttsVoice: serena
-# language of the synthesized speech, sent as the "lang" parameter (e.g. de)
-# empty leaves it to the model; qwen3-tts accepts: zh en de it pt es ja ko fr ru
-#ttsLang: en
-# speak each answer in its own language, falling back to ttsLang (defaults to true)
-#ttsLangDetect: true
-temperature: 0
 wakeWord: Hey Jarvis
+
+stt:
+  model: whisper-1
+  minVolume: 450
+  vadEnabled: true
+  vadModelPath: /models/silero_vad.onnx
+
+chat:
+  model: qwen3-4b
+  temperature: 0
+
+tts:
+  #model: vibevoice-cpp
+  model: voice-en-us-amy-low
+  #model: qwen3-tts-cpp-customvoice
+  # voices for qwen3-tts-cpp-customvoice: serena, vivian, uncle_fu, ryan, aiden, ono_anna, sohee, eric, dylan
+  #voice: serena
+  # Language of the synthesized speech, sent as the "lang" parameter of the speech request (e.g. de).
+  # Empty leaves it to the model; qwen3-tts accepts: zh en de it pt es ja ko fr ru
+  #lang: en
+  # Speak each answer in the language it is written in, falling back to `lang` (defaults to true).
+  #langDetect: true
 
 # Sound that acknowledges a recognized request. It is generated programmatically, no audio files are needed.
 # Note that a notification delays the response by its own length, so short sounds feel snappier.

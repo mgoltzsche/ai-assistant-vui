@@ -53,7 +53,7 @@ func AudioPipeline(ctx context.Context, cfg config.Configuration, mcpServers mcp
 	transcriber := &stt.Transcriber{
 		Service: &stt.Client{
 			URL:    cfg.ServerURL,
-			Model:  cfg.STTModel,
+			Model:  cfg.STT.Model,
 			APIKey: cfg.APIKey,
 			Client: httpClient,
 		},
@@ -62,12 +62,12 @@ func AudioPipeline(ctx context.Context, cfg config.Configuration, mcpServers mcp
 	llmConfig := chat.LLMConfig{
 		ServerURL:  cfg.ServerURL,
 		APIKey:     cfg.APIKey,
-		Model:      cfg.ChatModel,
+		Model:      cfg.Chat.Model,
 		HTTPClient: httpClient,
 	}
 	llm := chat.LLM{
 		LLMConfig:   llmConfig,
-		Temperature: cfg.Temperature,
+		Temperature: cfg.Chat.Temperature,
 		MaxTokens:   cfg.MaxCompletionTokens,
 		MaxTurns:    5,
 	}
@@ -127,10 +127,10 @@ func AudioPipeline(ctx context.Context, cfg config.Configuration, mcpServers mcp
 	speechGen := &tts.SpeechGenerator{
 		Service: &tts.Client{
 			URL:        cfg.ServerURL,
-			Model:      cfg.TTSModel,
-			Voice:      cfg.TTSVoice,
-			Lang:       cfg.TTSLang,
-			DetectLang: cfg.TTSLangDetect,
+			Model:      cfg.TTS.Model,
+			Voice:      cfg.TTS.Voice,
+			Lang:       cfg.TTS.Lang,
+			DetectLang: cfg.TTS.LangDetect,
 			APIKey:     cfg.APIKey,
 			Client:     httpClient,
 		},

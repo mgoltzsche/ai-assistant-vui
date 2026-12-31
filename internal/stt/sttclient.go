@@ -45,7 +45,7 @@ func (c *Client) Transcribe(ctx context.Context, wavData []byte) (Response, erro
 		return Response{}, fmt.Errorf("multipart writer close: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "POST", c.URL+"/v1/audio/transcriptions", &b)
+	req, err := http.NewRequestWithContext(ctx, "POST", c.URL+"/audio/transcriptions", &b)
 	if err != nil {
 		return Response{}, fmt.Errorf("new transcription request: %w", err)
 	}

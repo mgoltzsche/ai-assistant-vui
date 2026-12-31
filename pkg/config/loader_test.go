@@ -18,7 +18,7 @@ func TestFromFileTopicFadeDuration(t *testing.T) {
 	}{
 		{
 			name:     "defaults to 30m when unset",
-			yaml:     "serverURL: http://localhost:8080\n",
+			yaml:     "serverURL: http://localhost:8080/v1\n",
 			expected: DefaultTopicFadeDuration,
 		},
 		{
@@ -52,31 +52,31 @@ func TestFromFileTopicFadeDuration(t *testing.T) {
 func TestFromFileTTSLanguage(t *testing.T) {
 	t.Run("detection defaults to on, no language is configured by default", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "config.yaml")
-		require.NoError(t, os.WriteFile(path, []byte("serverURL: http://localhost:8080\n"), 0600))
+		require.NoError(t, os.WriteFile(path, []byte("serverURL: http://localhost:8080/v1\n"), 0600))
 
 		cfg, err := FromFile(path)
 		require.NoError(t, err)
 
-		assert.Equal(t, "", cfg.TTSLang)
-		assert.True(t, cfg.TTSLangDetect)
+		assert.Equal(t, "", cfg.TTS.Lang)
+		assert.True(t, cfg.TTS.LangDetect)
 	})
 
 	t.Run("explicit values and disabling", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "config.yaml")
-		require.NoError(t, os.WriteFile(path, []byte("ttsLang: de\nttsLangDetect: false\n"), 0600))
+		require.NoError(t, os.WriteFile(path, []byte("tts:\n  lang: de\n  langDetect: false\n"), 0600))
 
 		cfg, err := FromFile(path)
 		require.NoError(t, err)
 
-		assert.Equal(t, "de", cfg.TTSLang)
-		assert.False(t, cfg.TTSLangDetect)
+		assert.Equal(t, "de", cfg.TTS.Lang)
+		assert.False(t, cfg.TTS.LangDetect)
 	})
 }
 
 func TestFromFileSizeLimitDefaults(t *testing.T) {
 	t.Run("defaults applied when unset", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "config.yaml")
-		require.NoError(t, os.WriteFile(path, []byte("serverURL: http://localhost:8080\n"), 0600))
+		require.NoError(t, os.WriteFile(path, []byte("serverURL: http://localhost:8080/v1\n"), 0600))
 
 		cfg, err := FromFile(path)
 		require.NoError(t, err)
@@ -105,7 +105,7 @@ func TestFromFileSizeLimitDefaults(t *testing.T) {
 func TestFromFileNotification(t *testing.T) {
 	t.Run("sound and volume are unset by default", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "config.yaml")
-		require.NoError(t, os.WriteFile(path, []byte("serverURL: http://localhost:8080\n"), 0600))
+		require.NoError(t, os.WriteFile(path, []byte("serverURL: http://localhost:8080/v1\n"), 0600))
 
 		cfg, err := FromFile(path)
 		require.NoError(t, err)
@@ -129,7 +129,7 @@ func TestFromFileNotification(t *testing.T) {
 func TestFromFileStatus(t *testing.T) {
 	t.Run("enabled by default with empty time format when status is unset", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "config.yaml")
-		require.NoError(t, os.WriteFile(path, []byte("serverURL: http://localhost:8080\n"), 0600))
+		require.NoError(t, os.WriteFile(path, []byte("serverURL: http://localhost:8080/v1\n"), 0600))
 
 		cfg, err := FromFile(path)
 		require.NoError(t, err)

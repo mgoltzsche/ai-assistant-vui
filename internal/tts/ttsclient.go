@@ -54,7 +54,7 @@ func (c *Client) GenerateAudio(ctx context.Context, msg string) (io.ReadCloser, 
 		return nil, fmt.Errorf("marshal speech generation params: %w", err)
 	}
 
-	req, err := http.NewRequest("POST", c.URL+"/v1/audio/speech", bytes.NewReader(body))
+	req, err := http.NewRequest("POST", c.URL+"/audio/speech", bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("build speech generation request: %w", err)
 	}

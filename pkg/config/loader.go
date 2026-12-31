@@ -44,8 +44,6 @@ func FromFile(path string) (Configuration, error) {
 		"maxToolResultsTotalChars": func() { cfg.MaxToolResultsTotalChars = DefaultMaxToolResultsTotalChars },
 		"maxCompletionTokens":      func() { cfg.MaxCompletionTokens = DefaultMaxCompletionTokens },
 		"compactionRetries":        func() { cfg.CompactionRetries = DefaultCompactionRetries },
-		// Answers are spoken in their own language unless the config opts out via "ttsLangDetect: false".
-		"ttsLangDetect": func() { cfg.TTSLangDetect = true },
 		// The status prefill is on unless the config opts out via "status: {enabled: false}".
 		"status": func() { cfg.Status.Enabled = true },
 	}
@@ -55,5 +53,27 @@ func FromFile(path string) (Configuration, error) {
 		}
 	}
 
+	// Answers are spoken in their own language unless the config opts out via "tts.langDetect: false".
+	if !hasKey(m, "tts", "langDetect") {
+		cfg.TTS.LangDetect = true
+	}
+
 	return cfg, nil
+}
+
+// hasKey reports whether the nested map path exists in m.
+func hasKey(m map[string]any, path ...string) bool {
+	for i, key := range path {
+		v, ok := m[key]
+		if !ok {
+			return false
+		}
+		if i == len(path)-1 {
+			return true
+		}
+		if m, ok = v.(map[string]any); !ok {
+			return false
+		}
+	}
+	return false
 }

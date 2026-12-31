@@ -53,7 +53,7 @@ func (c *ConversationCompaction) RunCompaction(ctx context.Context, conv *model.
 		}
 		llm, err := openai.New(
 			openai.WithHTTPClient(httpClient),
-			openai.WithBaseURL(c.ServerURL+"/v1"),
+			openai.WithBaseURL(c.ServerURL),
 			openai.WithToken(c.APIKey),
 			openai.WithModel(c.Model),
 		)

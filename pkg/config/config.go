@@ -46,20 +46,10 @@ func (d Duration) String() string {
 }
 
 type Configuration struct {
-	ServerURL                string               `json:"serverURL"`
+	ServerURL                string               `json:"serverURL"` // OpenAI API server URL, including the /v1 path.
 	APIKey                   string               `json:"apiKey"`
 	InputDevice              string               `json:"inputDevice,omitempty"`
 	OutputDevice             string               `json:"outputDevice,omitempty"`
-	MinVolume                int                  `json:"minVolume,omitempty"`
-	VADEnabled               bool                 `json:"vadEnabled,omitempty"`
-	VADModelPath             string               `json:"vadModelPath,omitempty"`
-	STTModel                 string               `json:"sttModel,omitempty"`
-	TTSModel                 string               `json:"ttsModel,omitempty"`
-	TTSVoice                 string               `json:"ttsVoice,omitempty"`
-	TTSLang                  string               `json:"ttsLang,omitempty"`       // Default language of the synthesized speech, sent as the "lang" parameter, e.g. "de". Empty omits the parameter and leaves it to the model.
-	TTSLangDetect            bool                 `json:"ttsLangDetect,omitempty"` // Detects the language of each answer and speaks that instead of ttsLang, which then only serves as fallback. Defaults to true when unset, has no effect while ttsLang is empty.
-	ChatModel                string               `json:"chatModel,omitempty"`
-	Temperature              float64              `json:"temperature,omitempty"`
 	WakeWord                 string               `json:"wakeWord,omitempty"`
 	IntroPrompt              string               `json:"introPrompt,omitempty"`
 	TopicFadeDuration        Duration             `json:"topicFadeDuration,omitempty"`        // Defaults to DefaultTopicFadeDuration when unset in the config file, 0 disables topic fading.
@@ -70,8 +60,34 @@ type Configuration struct {
 	MCPServers               map[string]MCPServer `json:"mcpServers,omitempty"`
 	Agents                   []AgentDefinition    `json:"agents,omitempty"`
 	Status                   StatusConfig         `json:"status,omitempty"`
+	STT                      STTConfig            `json:"stt,omitempty"`
+	Chat                     ChatConfig           `json:"chat,omitempty"`
+	TTS                      TTSConfig            `json:"tts,omitempty"`
 	Notification             NotificationConfig   `json:"notification,omitempty"`
 	AgentDefinition
+}
+
+type STTConfig struct {
+	Model        string `json:"model,omitempty"`
+	MinVolume    int    `json:"minVolume,omitempty"`
+	VADEnabled   bool   `json:"vadEnabled,omitempty"`
+	VADModelPath string `json:"vadModelPath,omitempty"`
+}
+
+type ChatConfig struct {
+	Model       string  `json:"model,omitempty"`
+	Temperature float64 `json:"temperature,omitempty"`
+}
+
+type TTSConfig struct {
+	Model string `json:"model,omitempty"`
+	Voice string `json:"voice,omitempty"`
+	// Lang is the default language of the synthesized speech, sent as the "lang" parameter, e.g. "de".
+	// Empty omits the parameter and leaves it to the model.
+	Lang string `json:"lang,omitempty"`
+	// LangDetect speaks each answer in its detected language, falling back to Lang.
+	// Defaults to true when unset, has no effect while Lang is empty.
+	LangDetect bool `json:"langDetect,omitempty"`
 }
 
 // NotificationConfig controls the sound that acknowledges a recognized user request.

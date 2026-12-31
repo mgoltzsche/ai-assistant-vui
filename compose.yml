@@ -108,7 +108,7 @@ services:
       # sync with LLM_API_KEY above (both default to sk-xxxx).
       - VUI_API_KEY=${LLM_API_KEY:-sk-xxxx}
       # Spoken-language knobs, wired in here because the config file cannot read
-      # env vars. They override ttsVoice/ttsLang/ttsLangDetect from
+      # env vars. They override tts.voice/lang/langDetect from
       # compose/config.yaml; an empty value leaves the config file in charge.
       - VUI_TTS_LANG=${TTS_LANG:-}
       - VUI_TTS_LANG_DETECT=${TTS_LANG_DETECT:-}

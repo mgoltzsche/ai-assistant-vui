@@ -27,19 +27,19 @@ func main() {
 	configFlag := &config.Flag{File: configFile, Config: &cfg}
 
 	flag.Var(configFlag, "config", "Path to the configuration file")
-	flag.StringVar(&cfg.ServerURL, "server-url", cfg.ServerURL, "URL pointing to the OpenAI API server that runs the LLM")
+	flag.StringVar(&cfg.ServerURL, "server-url", cfg.ServerURL, "URL of the OpenAI API server that runs the LLM, including the /v1 path")
 	flag.StringVar(&cfg.InputDevice, "input-device", cfg.InputDevice, "name or ID or the audio input device")
 	flag.StringVar(&cfg.OutputDevice, "output-device", cfg.OutputDevice, "name or ID or the audio output device")
-	flag.IntVar(&cfg.MinVolume, "min-volume", cfg.MinVolume, "min input volume threshold")
-	flag.BoolVar(&cfg.VADEnabled, "vad", cfg.VADEnabled, "enable voice activity detection (VAD)")
-	flag.StringVar(&cfg.VADModelPath, "vad-model", cfg.VADModelPath, "path to the VAD model")
-	flag.StringVar(&cfg.STTModel, "stt-model", cfg.STTModel, "name of the STT model to use")
-	flag.StringVar(&cfg.TTSModel, "tts-model", cfg.TTSModel, "name of the TTS model to use")
-	flag.StringVar(&cfg.TTSVoice, "tts-voice", cfg.TTSVoice, "voice to use for TTS (e.g. speaker name or reference audio path depending on model)")
-	flag.StringVar(&cfg.TTSLang, "tts-lang", cfg.TTSLang, "default language of the synthesized speech (e.g. de), empty leaves it to the model")
-	flag.BoolVar(&cfg.TTSLangDetect, "tts-lang-detect", cfg.TTSLangDetect, "speak each answer in its own language, falling back to the default language (needs tts-lang)")
-	flag.StringVar(&cfg.ChatModel, "chat-model", cfg.ChatModel, "name of the chat model to use")
-	flag.Float64Var(&cfg.Temperature, "temperature", cfg.Temperature, "temperature parameter for the chat LLM")
+	flag.IntVar(&cfg.STT.MinVolume, "min-volume", cfg.STT.MinVolume, "min input volume threshold")
+	flag.BoolVar(&cfg.STT.VADEnabled, "vad", cfg.STT.VADEnabled, "enable voice activity detection (VAD)")
+	flag.StringVar(&cfg.STT.VADModelPath, "vad-model", cfg.STT.VADModelPath, "path to the VAD model")
+	flag.StringVar(&cfg.STT.Model, "stt-model", cfg.STT.Model, "name of the STT model to use")
+	flag.StringVar(&cfg.TTS.Model, "tts-model", cfg.TTS.Model, "name of the TTS model to use")
+	flag.StringVar(&cfg.TTS.Voice, "tts-voice", cfg.TTS.Voice, "voice to use for TTS (e.g. speaker name or reference audio path depending on model)")
+	flag.StringVar(&cfg.TTS.Lang, "tts-lang", cfg.TTS.Lang, "default language of the synthesized speech (e.g. de), empty leaves it to the model")
+	flag.BoolVar(&cfg.TTS.LangDetect, "tts-lang-detect", cfg.TTS.LangDetect, "speak each answer in its own language, falling back to the default language (needs tts-lang)")
+	flag.StringVar(&cfg.Chat.Model, "chat-model", cfg.Chat.Model, "name of the chat model to use")
+	flag.Float64Var(&cfg.Chat.Temperature, "temperature", cfg.Chat.Temperature, "temperature parameter for the chat LLM")
 	flag.StringVar(&cfg.WakeWord, "wake-word", cfg.WakeWord, "word used to address the assistent (needs to be recognized by whisper)")
 	flag.StringVar(&cfg.Notification.Sound, "notification-sound", cfg.Notification.Sound, "notification sound that acknowledges a recognized request, generated programmatically (e.g. soft-blip, wood-tick, beep, chirp, ding, modern-chime, triangle-instrument, none)")
 	flag.Float64Var(&cfg.Notification.Volume, "notification-volume", cfg.Notification.Volume, "volume of the notification sound between 0 and 1 (0 uses the level the sound was tuned at)")
@@ -73,7 +73,7 @@ func runAudioPipeline(ctx context.Context, cfg config.Configuration) (err error)
 		Device:      cfg.InputDevice,
 		SampleRate:  16000,
 		Channels:    1,
-		MinVolume:   cfg.MinVolume,
+		MinVolume:   cfg.STT.MinVolume,
 		MinDelay:    time.Second,
 		MaxDuration: time.Second * 25,
 	}
@@ -81,7 +81,7 @@ func runAudioPipeline(ctx context.Context, cfg config.Configuration) (err error)
 		Device: cfg.OutputDevice,
 	}
 	detector := &vad.Detector{
-		ModelPath: cfg.VADModelPath,
+		ModelPath: cfg.STT.VADModelPath,
 	}
 
 	audioInput, err := audioDevice.RecordAudio(ctx)
@@ -89,7 +89,7 @@ func runAudioPipeline(ctx context.Context, cfg config.Configuration) (err error)
 		return err
 	}
 
-	if cfg.VADEnabled {
+	if cfg.STT.VADEnabled {
 		audioInput, err = detector.DetectVoiceActivity(audioInput)
 		if err != nil {
 			return err
