@@ -86,8 +86,20 @@ type TTSConfig struct {
 	// Empty omits the parameter and leaves it to the model.
 	Lang string `json:"lang,omitempty"`
 	// LangDetect speaks each answer in its detected language, falling back to Lang.
+	// It also enables the language-based model selection via LangModels.
 	// Defaults to true when unset, has no effect while Lang is empty.
 	LangDetect bool `json:"langDetect,omitempty"`
+	// LangModels maps a detected answer language (ISO 639-1, e.g. "de") to the
+	// voice model used to speak it. Empty Model/Voice entries fall back to Model
+	// and Voice. Languages that were not detected or are not mapped use the
+	// defaults. Has no effect while LangDetect is disabled.
+	LangModels map[string]TTSVoiceModel `json:"langModels,omitempty"`
+}
+
+// TTSVoiceModel overrides the TTS model and optionally the voice of one language.
+type TTSVoiceModel struct {
+	Model string `json:"model,omitempty"`
+	Voice string `json:"voice,omitempty"`
 }
 
 // NotificationConfig controls the sound that acknowledges a recognized user request.

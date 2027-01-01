@@ -100,11 +100,11 @@ wait_model() {
   done
 }
 
-echo "==> starting the llama.cpp router with downloads enabled (~2.5 GB of GGUFs)"
+echo "==> starting the llama.cpp router with downloads enabled (~2.6 GB of GGUFs)"
 docker compose "${SEED[@]}" up -d llm
 
 wait_ready va-llm 600
-for model in qwen3 asr tts; do
+for model in qwen3 asr tts tts-de; do
   wait_model "$model" 3600
 done
 

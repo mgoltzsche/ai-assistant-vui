@@ -28,6 +28,14 @@ tts:
   # Without a tts.lang no language is ever sent, so this has no effect.
   # Overridden by TTS_LANG_DETECT in .env when that is set.
   langDetect: true
+  # Speak each answer with the voice model configured for its detected language
+  # (lowercase ISO 639-1 code). Unmapped or undetected languages use `model`/`voice`
+  # above; empty `voice` falls back to `voice`. Only used while langDetect is enabled.
+  # German answers use the [tts-de] preset of compose/models.ini, English the
+  # default `model` above.
+  langModels:
+    de:
+      model: tts-de
 
 # Sound that acknowledges a recognized request. It is generated programmatically,
 # no audio files are needed. Note that a notification delays the response by its

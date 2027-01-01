@@ -73,6 +73,33 @@ func TestFromFileTTSLanguage(t *testing.T) {
 	})
 }
 
+func TestFromFileTTSLangModels(t *testing.T) {
+	t.Run("no models are configured by default", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(path, []byte("serverURL: http://localhost:8080/v1\n"), 0600))
+
+		cfg, err := FromFile(path)
+		require.NoError(t, err)
+
+		assert.Empty(t, cfg.TTS.LangModels)
+	})
+
+	t.Run("entries are read and keys lowercased", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(path, []byte(
+			"tts:\n  langModels:\n    de:\n      model: tts-de\n      voice: de-voice\n    EN:\n      model: tts-en\n",
+		), 0600))
+
+		cfg, err := FromFile(path)
+		require.NoError(t, err)
+
+		assert.Equal(t, map[string]TTSVoiceModel{
+			"de": {Model: "tts-de", Voice: "de-voice"},
+			"en": {Model: "tts-en"},
+		}, cfg.TTS.LangModels)
+	})
+}
+
 func TestFromFileSizeLimitDefaults(t *testing.T) {
 	t.Run("defaults applied when unset", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "config.yaml")

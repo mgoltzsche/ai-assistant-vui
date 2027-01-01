@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -56,6 +57,15 @@ func FromFile(path string) (Configuration, error) {
 	// Answers are spoken in their own language unless the config opts out via "tts.langDetect: false".
 	if !hasKey(m, "tts", "langDetect") {
 		cfg.TTS.LangDetect = true
+	}
+
+	// Detected languages are lowercase ISO 639-1 codes, so mapping keys are too.
+	if len(cfg.TTS.LangModels) > 0 {
+		models := make(map[string]TTSVoiceModel, len(cfg.TTS.LangModels))
+		for lang, voiceModel := range cfg.TTS.LangModels {
+			models[strings.ToLower(lang)] = voiceModel
+		}
+		cfg.TTS.LangModels = models
 	}
 
 	return cfg, nil

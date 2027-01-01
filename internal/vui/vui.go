@@ -131,6 +131,7 @@ func AudioPipeline(ctx context.Context, cfg config.Configuration, mcpServers mcp
 			Voice:      cfg.TTS.Voice,
 			Lang:       cfg.TTS.Lang,
 			DetectLang: cfg.TTS.LangDetect,
+			LangModels: ttsLangModels(cfg.TTS.LangModels),
 			APIKey:     cfg.APIKey,
 			Client:     httpClient,
 		},
@@ -156,6 +157,19 @@ func AudioPipeline(ctx context.Context, cfg config.Configuration, mcpServers mcp
 	events := mergeChannels(feedbackMessages, resultEvents)
 
 	return events, conversation, nil
+}
+
+// ttsLangModels converts the configured language-to-voice-model mapping for the
+// TTS client.
+func ttsLangModels(models map[string]config.TTSVoiceModel) map[string]tts.VoiceModel {
+	if len(models) == 0 {
+		return nil
+	}
+	langModels := make(map[string]tts.VoiceModel, len(models))
+	for lang, voiceModel := range models {
+		langModels[lang] = tts.VoiceModel{Model: voiceModel.Model, Voice: voiceModel.Voice}
+	}
+	return langModels
 }
 
 func assistantEvents(msgs <-chan AudioMessage) <-chan Event {

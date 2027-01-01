@@ -44,11 +44,11 @@ services:
       - --offline
       - --models-preset
       - /etc/llama/models.ini
-      # Three presets, each preloaded by load-on-startup in models.ini. Keep this
+      # Four presets, each preloaded by load-on-startup in models.ini. Keep this
       # at or above the number of preloaded presets: the router exits at startup
       # if more models want to load on startup than this limit allows.
       - --models-max
-      - "3"
+      - "4"
     volumes:
       - llm-data:/models
       - ./compose/models.ini:/etc/llama/models.ini:ro
@@ -63,11 +63,11 @@ services:
       # instances, which inherit this environment.
       LLAMA_CACHE: /models
     networks: [voice]
-    # All three models stay resident, and the KV caches cost more than the
+    # All four models stay resident, and the KV caches cost more than the
     # weights: each preset pins a cache sized by its context length (the "c"
     # keys in compose/models.ini). Peaks on a Pi 5: chat ~2 GB,
-    # ASR ~2.6 GB, TTS ~0.4 GB - about 5 GB in total, so 6 GB leaves room for
-    # a longer context without inviting the OOM killer.
+    # ASR ~2.6 GB, both TTS models ~0.7 GB - about 5.3 GB in total, so 6 GB
+    # leaves room for a longer context without inviting the OOM killer.
     mem_limit: ${LLM_MEM_LIMIT:-6144m}
     healthcheck:
       # The router answers /health as soon as it is up, before any model is
