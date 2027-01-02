@@ -6,8 +6,6 @@ tools:
     parameters:
       query:
         description: The query keywords to search the web for.
-      rationale:
-        description: The rationale for calling this tool with these parameters.
     container:
       # DuckDuckGo search
       image: jaymoulin/ddgr:v2.2
@@ -20,8 +18,6 @@ tools:
     parameters:
       query:
         description: The name of the thing to search on Wikipedia.
-      rationale:
-        description: The rationale for calling this tool with these parameters.
     container:
       # Using yq instead of jq here since official jq image doesn't ship curl/wget
       image: mikefarah/yq:4
@@ -38,8 +34,6 @@ tools:
       topic:
         description: The topic to find news about.
         required: false
-      rationale:
-        description: The rationale for calling this tool with these parameters.
     container:
       image: alpine/lynx:2.9.2
       command: /bin/sh
@@ -58,8 +52,6 @@ tools:
       location:
         description: The city or location to get the outdoor weather for. Defaults to the caller's location when omitted.
         required: false
-      rationale:
-        description: The rationale for calling this tool with these parameters.
     container:
       image: alpine/curl:8.24.0
       command: /bin/sh
@@ -72,9 +64,6 @@ tools:
   # playback tools
   get_volume:
     description: Get the current music volume.
-    parameters:
-      rationale:
-        description: The rationale for calling this tool with these parameters.
     container:
       # Using yq instead of jq here since official jq image doesn't ship curl/wget
       image: mikefarah/yq:4
@@ -92,8 +81,6 @@ tools:
   set_volume:
     description: Set the music volume.
     parameters:
-      rationale:
-        description: The rationale for calling this tool with these parameters.
       volume:
         type: integer
         minValue: 0
@@ -119,9 +106,6 @@ tools:
           echo "The volume is set to $PARAM_VOLUME%."
   next_song:
     description: Make the music player play the next song, skipping the one that is currently being played.
-    parameters:
-      rationale:
-        description: The rationale for calling this tool with these parameters.
     container:
       # Using yq instead of jq here since official jq image doesn't ship curl/wget
       image: mikefarah/yq:4
@@ -143,10 +127,6 @@ tools:
 #  parameters:
 #    type: object
 #    properties:
-#      rationale:
-#        type: string
-#        description: The rationale for choosing this function call with these parameters.
-#    required: ["rationale"]
   # Using yq instead of jq here since official jq image doesn't ship curl/wget
 #  image: mikefarah/yq:4
 #  command: /bin/sh
