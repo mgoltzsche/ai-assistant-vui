@@ -76,7 +76,7 @@ func AudioPipeline(ctx context.Context, cfg config.Configuration, mcpServers mcp
 	// time) into every request. New statuses are added by passing more providers
 	// to chat.NewStatusProvider.
 	// The status prompt instruction is only wired together with a status
-	// provider: it describes the prefill, so it must never appear without it.
+	// provider: it describes the status note, so it must never appear without it.
 	var statusProvider chat.StatusProvider
 	var statusPrompt string
 	if cfg.Status.Enabled {

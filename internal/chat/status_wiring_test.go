@@ -37,8 +37,8 @@ type fakeToolProvider struct{ tools []tools.Tool }
 func (p fakeToolProvider) Tools(context.Context) ([]tools.Tool, error) { return p.tools, nil }
 
 // capturedMsg is a request message including the tool-call fields needed to
-// recognise the synthetic get_status prefill pair. Content may be a plain
-// string or an array of content parts, so it is kept raw.
+// recognise tool calls and results in a captured request. Content may be a
+// plain string or an array of content parts, so it is kept raw.
 type capturedMsg struct {
 	Role       string          `json:"role"`
 	Content    json.RawMessage `json:"content"`
@@ -103,26 +103,25 @@ func (c *capturedChatRequests) functionNames(t *testing.T, n int) []string {
 	return names
 }
 
-// prefillStatusText returns the status text of the synthetic get_status prefill
-// pair when the given messages end with it (assistant tool_call + tool result).
-// The deterministic prefill call ID tells the synthetic pair apart from a real
-// get_status call the model mimicked, which has the same shape.
-func prefillStatusText(msgs []capturedMsg) (string, bool) {
-	if len(msgs) < 2 {
+// statusNoteText returns the status text of the transient system note when the
+// given messages carry one: a system message right before the trailing user
+// question, as opposed to the leading system prompt.
+func statusNoteText(msgs []capturedMsg) (string, bool) {
+	if len(msgs) < 3 {
 		return "", false
 	}
-	ai := msgs[len(msgs)-2]
-	tool := msgs[len(msgs)-1]
-	if ai.Role != "assistant" || len(ai.ToolCalls) != 1 || ai.ToolCalls[0].Function.Name != statusToolName {
+	note := msgs[len(msgs)-2]
+	if note.Role != "system" || msgs[len(msgs)-1].Role != "user" {
 		return "", false
 	}
-	if ai.ToolCalls[0].ID != statusPrefillID {
-		return "", false
-	}
-	if tool.Role != "tool" || tool.ToolCallID != ai.ToolCalls[0].ID {
-		return "", false
-	}
-	return tool.textContent(), true
+	return note.textContent(), true
+}
+
+// hasStatusNote reports whether the given messages carry the status note in
+// front of the trailing user question.
+func hasStatusNote(msgs []capturedMsg) bool {
+	_, ok := statusNoteText(msgs)
+	return ok
 }
 
 // systemPrompts returns the system message contents of all captured streaming
@@ -148,19 +147,14 @@ func (c *capturedChatRequests) systemPrompts(t *testing.T) []string {
 		prompt := ""
 		for _, m := range req.Messages {
 			if m.Role == "system" {
+				// The leading system prompt, not an inserted status note.
 				prompt = m.textContent()
+				break
 			}
 		}
 		prompts = append(prompts, prompt)
 	}
 	return prompts
-}
-
-// endsWithPrefillPair reports whether the given messages end with the synthetic
-// get_status prefill pair (assistant tool_call + tool result).
-func endsWithPrefillPair(msgs []capturedMsg) bool {
-	_, ok := prefillStatusText(msgs)
-	return ok
 }
 
 // lastToolResult returns the last message when it is a tool result.
@@ -238,7 +232,7 @@ func nonStreamingChatResponse(content string) *http.Response {
 	}
 }
 
-func TestStatusPrefillInjectedAndNotRecorded(t *testing.T) {
+func TestStatusNoteInjectedAndNotRecorded(t *testing.T) {
 	captured := &capturedChatRequests{}
 	llm := LLM{LLMConfig: LLMConfig{
 		ServerURL: "http://localhost:1",
@@ -266,29 +260,27 @@ func TestStatusPrefillInjectedAndNotRecorded(t *testing.T) {
 	require.NoError(t, err)
 	drainResponses(t, responses)
 
-	// The request carries the prefill pair as its last two messages...
+	// The request carries the status note right before the user question...
 	msgs := captured.fullMessages(t, 0)
-	status, ok := prefillStatusText(msgs)
-	require.True(t, ok, "the request must end with the synthetic get_status prefill pair")
+	status, ok := statusNoteText(msgs)
+	require.True(t, ok, "the request must carry the status note in front of the user question")
 	assert.Equal(t, "Current time: 2026-12-20 19:20.", status)
 
-	// ...but get_status is not offered as a tool: the prefilled result replaces
-	// its definition, the tool only stays executable for mimic calls.
-	assert.NotContains(t, captured.functionNames(t, 0), statusToolName)
+	// ...but get_status is not offered as a tool: the note replaced the tool
+	// entirely, nothing about the status costs a round-trip or a definition.
+	assert.NotContains(t, captured.functionNames(t, 0), "get_status")
 
-	// The prefill pair is transient: it must not be recorded in the conversation.
+	// The status note is transient: it must not be recorded in the conversation.
 	for _, m := range conv.State().Messages {
-		assert.NotContains(t, model.FormatMessage(m), statusToolName,
-			"the synthetic get_status pair must not enter the conversation history")
+		assert.NotContains(t, model.FormatMessage(m), "Current time",
+			"the status note must not enter the conversation history")
 	}
 }
 
-// TestStatusPrefillDroppedAfterRealToolCall verifies that the synthetic prefill
-// is only injected while the pending user question has no real tool results:
-// once a tool call round-trip happened, the real tool result must be the most
-// recent one, otherwise the model answers the prefilled status instead of the
-// tool result it is supposed to reconcile.
-func TestStatusPrefillDroppedAfterRealToolCall(t *testing.T) {
+// TestStatusNoteDroppedAfterRealToolCall verifies that the status note is
+// dropped from the reconcile turn: once a real tool result is the most recent
+// context, the note must not compete with it as the freshest message.
+func TestStatusNoteDroppedAfterRealToolCall(t *testing.T) {
 	var statusCalls int32
 	provider := statusFunc(func() (string, bool) {
 		return fmt.Sprintf("snapshot-%d", atomic.AddInt32(&statusCalls, 1)), true
@@ -331,24 +323,23 @@ func TestStatusPrefillDroppedAfterRealToolCall(t *testing.T) {
 	require.NoError(t, err)
 	drainResponses(t, responses)
 
-	// The first turn answers the pending question from the prefilled status.
+	// The first turn answers the pending question with the status note in context.
 	first := captured.fullMessages(t, 0)
-	status, ok := prefillStatusText(first)
-	require.True(t, ok, "the first turn must carry the prefill pair")
+	status, ok := statusNoteText(first)
+	require.True(t, ok, "the first turn must carry the status note")
 	assert.Equal(t, "snapshot-1", status)
 
-	// Regular tools stay advertised, the hidden status tool does not.
+	// Regular tools stay advertised, no status tool is offered.
 	names := captured.functionNames(t, 0)
 	assert.Contains(t, names, "fake_tool")
-	assert.NotContains(t, names, statusToolName)
+	assert.NotContains(t, names, "get_status")
 
-	// The reconcile turn must end with the real tool result and carry no
-	// synthetic pair.
+	// The reconcile turn carries the real tool result and drops the note.
 	second := captured.fullMessages(t, 1)
-	assert.False(t, endsWithPrefillPair(second),
-		"the turn that reconciles a real tool result must not carry the prefill pair")
+	assert.False(t, hasStatusNote(second),
+		"the turn that reconciles a real tool result must not carry the status note")
 	result, ok := lastToolResult(second)
-	require.True(t, ok, "the reconcile turn must end with a tool result")
+	require.True(t, ok, "the reconcile turn must contain a tool result")
 	assert.Equal(t, "call-1", result.ToolCallID)
 	assert.Contains(t, result.textContent(), "fake tool result")
 
@@ -356,9 +347,9 @@ func TestStatusPrefillDroppedAfterRealToolCall(t *testing.T) {
 	assert.Equal(t, int32(1), atomic.LoadInt32(&statusCalls), "the snapshot is computed once per request")
 }
 
-// TestPrefillSurvivesRetryWithoutToolCall verifies that the prefill is dropped
-// for real tool results only: a retry that recorded no tool result keeps it.
-func TestPrefillSurvivesRetryWithoutToolCall(t *testing.T) {
+// TestStatusNoteSurvivesRetry verifies that the note is kept across a retry
+// that recorded no tool result.
+func TestStatusNoteSurvivesRetry(t *testing.T) {
 	captured := &capturedChatRequests{}
 	var attempts int32
 	llm := &LLM{LLMConfig: LLMConfig{
@@ -378,20 +369,20 @@ func TestPrefillSurvivesRetryWithoutToolCall(t *testing.T) {
 	ch := make(chan ResponseChunk, 10)
 
 	err := llm.ChatCompletion(context.Background(), reqNum, "sys", nil, conv, ResponseChan(ch),
-		TransientMessages{Prefill: PrefillMessages("Current time: 2026-12-20 19:20.")})
+		TransientMessages{Note: StatusNoteMessages("Current time: 2026-12-20 19:20.")})
 	require.NoError(t, err)
 
-	require.True(t, endsWithPrefillPair(captured.fullMessages(t, 0)))
-	require.True(t, endsWithPrefillPair(captured.fullMessages(t, 1)),
-		"a retry that recorded no tool result must keep the prefill")
+	require.True(t, hasStatusNote(captured.fullMessages(t, 0)))
+	require.True(t, hasStatusNote(captured.fullMessages(t, 1)),
+		"a retry that recorded no tool result must keep the status note")
 }
 
-// TestMimicStatusCallReplacesPrefill verifies that a model calling get_status
-// anyway costs one round-trip and leaves exactly one status result in the
-// request: the real tool result replaces the synthetic one. The tool is not
-// advertised, so this also covers that a hidden tool stays executable and that
-// its call is never read aloud.
-func TestMimicStatusCallReplacesPrefill(t *testing.T) {
+// TestMimicStatusCallDegradesGracefully verifies that a model calling
+// get_status although no such tool is registered (e.g. because an old system
+// prompt still mentions it) does not break the request: the call is not read
+// aloud, the unknown-tool error comes back as a tool result for the model to
+// reconcile, and the status note is dropped from the reconcile turn.
+func TestMimicStatusCallDegradesGracefully(t *testing.T) {
 	captured := &capturedChatRequests{}
 	var firstTurn int32 = 1
 	llm := LLM{LLMConfig: LLMConfig{
@@ -405,8 +396,8 @@ func TestMimicStatusCallReplacesPrefill(t *testing.T) {
 				return nonStreamingChatResponse(`{"topics": [], "facts": []}`), nil
 			}
 			if atomic.CompareAndSwapInt32(&firstTurn, 1, 0) {
-				// The model mimics the prefilled call, the real tool answers it.
-				return sseToolCallResponse("mimic-1", statusToolName, "{}"), nil
+				// The model calls get_status although it was never offered one.
+				return sseToolCallResponse("mimic-1", "get_status", "{}"), nil
 			}
 			return sseDeltaResponse("It is seven pm."), nil
 		}),
@@ -421,35 +412,36 @@ func TestMimicStatusCallReplacesPrefill(t *testing.T) {
 		LLM:          llm,
 		Compaction:   &ConversationCompaction{LLMConfig: llm.LLMConfig},
 		SystemPrompt: "sys",
-		Tools:        tools.Noop(),
+		Tools:        fakeToolProvider{tools: []tools.Tool{&fakeTool{name: "fake_tool"}}},
 		Status:       &fakeStatusProvider{text: "Current time: 2026-12-20 19:20.", ok: true},
 	}
 	responses, err := completer.Run(context.Background(), requests, conv)
 	require.NoError(t, err)
 	chunks := drainResponses(t, responses)
 
-	require.True(t, endsWithPrefillPair(captured.fullMessages(t, 0)),
-		"the first turn must carry the prefill pair")
-	assert.NotContains(t, captured.functionNames(t, 0), statusToolName,
-		"the model mimics the prefilled call, it is not invited by a tool definition")
+	require.True(t, hasStatusNote(captured.fullMessages(t, 0)),
+		"the first turn must carry the status note")
+	assert.NotContains(t, captured.functionNames(t, 0), "get_status",
+		"the status is injected as a note, no status tool is offered")
 	for _, c := range chunks {
 		if c.UserOnly || c.Type != model.MessageTypeChunk {
 			continue
 		}
-		assert.NotContains(t, c.Text, statusToolName,
-			"the deltas of the mimic call must not be read aloud, hidden tools are still tool calls")
+		assert.NotContains(t, c.Text, "get_status",
+			"a call for the unregistered status tool must not be read aloud")
 	}
 
 	second := captured.fullMessages(t, 1)
-	assert.False(t, endsWithPrefillPair(second), "the reconcile turn must not carry the synthetic pair")
 	result, ok := lastToolResult(second)
-	require.True(t, ok, "the reconcile turn must end with a tool result")
+	require.True(t, ok, "the reconcile turn must contain a tool result")
 	assert.Equal(t, "mimic-1", result.ToolCallID)
-	assert.Contains(t, result.textContent(), "Current time: 2026-12-20 19:20.")
-	assert.Equal(t, 1, countToolResults(second), "the request must carry the real status result only")
+	assert.Contains(t, result.textContent(), "get_status",
+		"the unknown tool is reported back as a tool result for the model to reconcile")
+	assert.Equal(t, 1, countToolResults(second), "the request must carry the error result only")
+	assert.False(t, hasStatusNote(second), "the reconcile turn drops the status note")
 }
 
-func TestStatusPrefillRecomputedPerRequest(t *testing.T) {
+func TestStatusNoteRecomputedPerRequest(t *testing.T) {
 	var statusCalls int32
 	provider := statusFunc(func() (string, bool) {
 		return fmt.Sprintf("snapshot-%d", atomic.AddInt32(&statusCalls, 1)), true
@@ -496,18 +488,17 @@ func TestStatusPrefillRecomputedPerRequest(t *testing.T) {
 		}
 	}
 
-	first, okFirst := prefillStatusText(captured.fullMessages(t, 0))
-	second, okSecond := prefillStatusText(captured.fullMessages(t, 1))
-	require.True(t, okFirst && okSecond, "both requests must carry the prefill pair")
+	first, okFirst := statusNoteText(captured.fullMessages(t, 0))
+	second, okSecond := statusNoteText(captured.fullMessages(t, 1))
+	require.True(t, okFirst && okSecond, "both requests must carry the status note")
 	assert.Equal(t, "snapshot-1", first)
 	assert.Equal(t, "snapshot-2", second, "the status must be recomputed for each request")
 }
 
-// TestIntroHasNoStatusPrefill verifies that the intro greeting request carries
-// no synthetic get_status prefill pair: the prefilled tool result reads as a
-// pending tool result, so the model would answer it (reading out the time)
+// TestIntroHasNoStatusNote verifies that the intro greeting request carries no
+// status note: a fresh time in the context invites the model to read it out
 // instead of delivering the greeting.
-func TestIntroHasNoStatusPrefill(t *testing.T) {
+func TestIntroHasNoStatusNote(t *testing.T) {
 	captured := &capturedChatRequests{}
 	llm := LLM{LLMConfig: LLMConfig{
 		ServerURL: "http://localhost:1",
@@ -533,15 +524,15 @@ func TestIntroHasNoStatusPrefill(t *testing.T) {
 	drainResponses(t, responses)
 
 	msgs := captured.fullMessages(t, 0)
-	assert.False(t, endsWithPrefillPair(msgs),
-		"the intro request must not carry the synthetic get_status prefill pair")
+	assert.False(t, hasStatusNote(msgs),
+		"the intro request must not carry the status note")
 	assert.Empty(t, captured.functionNames(t, 0),
 		"the intro request must not offer any tools")
 }
 
 // TestStatusPromptAppendedAfterIntro verifies that the status prompt
 // instruction is not part of the intro request's system prompt - the intro
-// gets no prefill, so the promise would contradict it - but is appended to the
+// gets no note, so the promise would contradict it - but is appended to the
 // system prompt of real user requests once the intro completed.
 func TestStatusPromptAppendedAfterIntro(t *testing.T) {
 	const statusInstruction = "Never call get_status for time questions."
@@ -586,7 +577,7 @@ func TestStatusPromptAppendedAfterIntro(t *testing.T) {
 	require.Len(t, prompts, 2)
 	assert.Contains(t, prompts[0], "Greet the user.")
 	assert.NotContains(t, prompts[0], statusInstruction,
-		"the intro request must not carry the status prompt: the intro gets no prefill")
+		"the intro request must not carry the status prompt: the intro gets no note")
 	assert.Contains(t, prompts[1], "You are a helpful assistant.")
 	assert.Contains(t, prompts[1], statusInstruction,
 		"requests after the intro must carry the status prompt")
@@ -632,7 +623,7 @@ func TestStatusPromptWithoutIntro(t *testing.T) {
 
 // TestStatusPromptWithoutStatusProvider verifies that the status prompt is
 // never appended when no status provider is configured: the instruction
-// describes the prefill, so it must not exist without it.
+// describes the status note, so it must not exist without it.
 func TestStatusPromptWithoutStatusProvider(t *testing.T) {
 	const statusInstruction = "Never call get_status for time questions."
 	captured := &capturedChatRequests{}
@@ -665,10 +656,10 @@ func TestStatusPromptWithoutStatusProvider(t *testing.T) {
 	prompts := captured.systemPrompts(t)
 	require.NotEmpty(t, prompts)
 	assert.NotContains(t, prompts[0], statusInstruction,
-		"without a status provider there is no prefill, so the instruction must be omitted")
+		"without a status provider there is no note, so the instruction must be omitted")
 }
 
-func TestWarmupDoesNotAdvertiseStatusTool(t *testing.T) {
+func TestWarmupHasNoStatusNote(t *testing.T) {
 	captured := &capturedChatRequests{}
 	llm := &LLM{LLMConfig: LLMConfig{
 		ServerURL: "http://localhost:1",
@@ -683,18 +674,18 @@ func TestWarmupDoesNotAdvertiseStatusTool(t *testing.T) {
 	conv.AddUserRequest(llms.TextPart("hi"))
 	conv.AddAIResponse(1, "hello")
 
-	toolDefs := []tools.Tool{&statusTool{provider: &fakeStatusProvider{text: "x", ok: true}}}
+	toolDefs := []tools.Tool{&fakeTool{name: "fake_tool"}}
 
 	require.NoError(t, llm.WarmupChatCompletion(context.Background(), 1, "sys", toolDefs, conv))
 
 	msgs := captured.fullMessages(t, 0)
-	assert.False(t, endsWithPrefillPair(msgs),
-		"the warmup must not carry the prefill pair: it follows the user request, which the warmup cannot know")
-	assert.NotContains(t, captured.functionNames(t, 0), statusToolName,
-		"the warmup must offer exactly what the real request offers, so hidden tools stay hidden")
+	assert.False(t, hasStatusNote(msgs),
+		"the warmup must not carry the status note: it belongs in front of the user request, which the warmup cannot know")
+	assert.Contains(t, captured.functionNames(t, 0), "fake_tool",
+		"the warmup must offer exactly what the real request offers")
 }
 
-func TestAgentCarriesStatusPrefillWithoutAdvertisedTool(t *testing.T) {
+func TestAgentCarriesStatusNote(t *testing.T) {
 	captured := &capturedChatRequests{}
 	llm := LLM{LLMConfig: LLMConfig{
 		ServerURL: "http://localhost:1",
@@ -718,9 +709,9 @@ func TestAgentCarriesStatusPrefillWithoutAdvertisedTool(t *testing.T) {
 	require.NoError(t, agent.invoke(context.Background(), "do research", 5, ResponseChan(ch)))
 
 	msgs := captured.fullMessages(t, 0)
-	status, ok := prefillStatusText(msgs)
-	require.True(t, ok, "the agent request must carry the get_status prefill pair")
+	status, ok := statusNoteText(msgs)
+	require.True(t, ok, "the agent request must carry the status note")
 	assert.Equal(t, "Current time: 2026-12-20 19:20.", status)
-	assert.NotContains(t, captured.functionNames(t, 0), statusToolName,
-		"the agent must not be offered the status tool either: its result is prefilled")
+	assert.Empty(t, captured.functionNames(t, 0),
+		"the agent must not be offered a status tool: its status is injected as a note")
 }

@@ -31,17 +31,16 @@ type Completer struct {
 	WakeWord string
 
 	// Status provides the per-request status snapshot that is injected into
-	// every LLM request as a synthetic get_status tool call + result and backs
-	// the get_status tool. When nil the status prefill is disabled.
+	// every LLM request as a transient system note. When nil the status note is disabled.
 	Status StatusProvider
 
-	// StatusPrompt is an instruction about the status prefill, e.g. that the
-	// model must not call get_status for time questions because the status is
-	// already provided. It is appended to the system prompt of real user
+	// StatusPrompt is an instruction about the status note, e.g. that the
+	// model should answer time questions from the note instead of calling
+	// tools. It is appended to the system prompt of real user
 	// requests only once the intro greeting completed: the intro itself gets
-	// no prefill, so promising it there would contradict the intro request.
+	// no note, so promising it there would contradict the intro request.
 	// It is never appended when no status provider is configured, so the
-	// promise can't exist without the prefill it describes.
+	// promise can't exist without the note it describes.
 	StatusPrompt string
 }
 
@@ -80,10 +79,9 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 				introReqNum := conv.RequestCounter()
 				introMsg := llms.TextParts(llms.ChatMessageTypeHuman, "Hi")
 
-				// The intro deliberately gets no status prefill: the prefilled
-				// get_status result reads as a pending tool result, so the model
-				// would answer it (reading out the time) instead of delivering the
-				// greeting. The get_status tool is not registered for the intro
+				// The intro deliberately gets no status note: a fresh time in
+				// the context invites the model to read it out instead of
+				// delivering the greeting. No tools are offered to the intro
 				// either: the greeting is not expected to call tools.
 				introTransient := TransientMessages{
 					Always: []llms.MessageContent{introMsg},
@@ -91,7 +89,7 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 
 				err := c.LLM.ChatCompletion(ctx, introReqNum, introPrompt, nil, conv, introRecorder, introTransient)
 				// The intro request is over (generated or interrupted): real user
-				// requests may reference the status prefill from now on, see
+				// requests may reference the status note from now on, see
 				// StatusPrompt. Closed before the end marker so it is reliably
 				// closed once the intro's output has been emitted.
 				close(introDone)
@@ -115,7 +113,7 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 			}()
 		} else {
 			// Nothing to greet with: clients may release interruptions right away
-			// and requests may reference the status prefill right away.
+			// and requests may reference the status note right away.
 			close(introDone)
 			ch <- ResponseChunk{
 				Signal:     model.SignalIntroComplete,
@@ -139,21 +137,14 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 				toolDefs = append(toolDefs, agent.AsTool(req.RequestNum, recorder))
 			}
 
-			// Register the get_status tool whenever a status provider is configured.
-			// It is not offered to the model (see tools.Unadvertised), it only keeps
-			// a model that calls it anyway (a "mimic call") resolving via the real
-			// tool instead of hitting the unknown-tool error path.
-			if c.Status != nil {
-				toolDefs = append(toolDefs, &statusTool{provider: c.Status})
-			}
+			// Compute the status snapshot once per request. It is inserted as a
+			// transient system note before the pending user question on the
+			// first LLM turn of the request and dropped from the reconcile
+			// turns that follow a real tool call, see TransientMessages.
+			statusNote := c.statusNote()
 
-			// Compute the status snapshot once per request. It is injected as the
-			// prefill of the first LLM turn and dropped from the reconcile turns that
-			// follow a real tool call, see TransientMessages.
-			statusPrefill := c.statusPrefill()
-
-			// The status prefill is only promised to the model once the intro
-			// completed: the intro request itself gets no prefill, so the
+			// The status note is only promised to the model once the intro
+			// completed: the intro request itself gets no note, so the
 			// instruction must not be part of its system prompt.
 			systemPrompt := c.SystemPrompt
 			if c.Status != nil && c.StatusPrompt != "" {
@@ -166,7 +157,7 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 
 			recorder.start = time.Now()
 
-			err = c.LLM.ChatCompletion(ctx, req.RequestNum, systemPrompt, toolDefs, conv, recorder, TransientMessages{Prefill: statusPrefill})
+			err = c.LLM.ChatCompletion(ctx, req.RequestNum, systemPrompt, toolDefs, conv, recorder, TransientMessages{Note: statusNote})
 			if err != nil {
 				slog.Error("chat completion failed", "err", err)
 
@@ -186,9 +177,9 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 
 			// Warm up the cache for the compacted state with the same tool defs and
 			// system prompt as the real request, otherwise the warmup defeats its own
-			// cache. The status prefill is left out: it follows the user request,
-			// which the warmup cannot know in advance, so it would never be part of a
-			// warmed prefix.
+			// cache. The status note is left out: it is placed in front of the
+			// pending user request, which the warmup does not have, so it would
+			// never be part of a warmed prefix.
 			err = c.Compaction.RunCompaction(ctx, conv, func(ctx context.Context, warmupConv *model.Conversation) error {
 				return c.LLM.WarmupChatCompletion(ctx, req.RequestNum, systemPrompt, toolDefs, warmupConv)
 			})
@@ -201,12 +192,13 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 	return ch, nil
 }
 
-// statusPrefill computes the status snapshot for a single request and returns
-// the synthetic get_status tool call + result pair to inject as transient
-// messages. It returns nil when no status provider is configured or the
-// provider currently has no status to report. The snapshot is computed once so
-// it stays identical across all tool-call round-trips of a request.
-func (c *Completer) statusPrefill() []llms.MessageContent {
+// statusNote computes the status snapshot for a single request and returns
+// the transient system message to insert before the pending user question on
+// the first LLM turn of the request.
+// It returns nil when no status provider is configured or the
+// provider currently has no status to report. The completion loop drops it from
+// the reconcile turns that follow a real tool call, see TransientMessages.
+func (c *Completer) statusNote() []llms.MessageContent {
 	if c.Status == nil {
 		return nil
 	}
@@ -216,7 +208,7 @@ func (c *Completer) statusPrefill() []llms.MessageContent {
 		return nil
 	}
 
-	return PrefillMessages(text)
+	return StatusNoteMessages(text)
 }
 
 // responseRecorder forwards the response chunks to the output channel and records

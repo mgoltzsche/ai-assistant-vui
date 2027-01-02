@@ -1,36 +1,19 @@
 package chat
 
 import (
-	"context"
-	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"time"
 
-	"github.com/mgoltzsche/ai-assistant-vui/internal/tools"
-	"github.com/tmc/langchaingo/jsonschema"
 	"github.com/tmc/langchaingo/llms"
 )
 
-const (
-	// statusToolName is the name of the built-in get_status tool and the tool
-	// referenced by the synthetic prefill messages.
-	statusToolName = "get_status"
-
-	// statusPrefillID is the deterministic tool-call ID used by the synthetic prefill pair.
-	// It is at least 5 characters long because model.FormatMessage slices ID[:5] when logging.
-	statusPrefillID = "status-0"
-)
-
 // StatusProvider produces the per-request status snapshot that is injected into
-// every LLM request as a synthetic get_status tool call + result. It also backs
-// the get_status tool implementation, so a model that calls the tool anyway gets
-// fresh data instead of an error.
+// every LLM request as a transient system note.
 //
 // Status returns a plain natural-language sentence (never JSON) so it stays safe
 // to speak aloud even if a small model leaks it into its spoken answer.
-// ok == false means no status is available and the prefill is skipped.
+// ok == false means no status is available and the note is skipped.
 //
 // Implementations must be safe for concurrent use.
 type StatusProvider interface {
@@ -40,7 +23,7 @@ type StatusProvider interface {
 // NewStatusProvider combines the given status providers into a single
 // StatusProvider. It is the extension point for additional statuses: to add a
 // new status source (e.g. an indoor temperature sensor) implement StatusProvider
-// and pass it here - the prefill and the get_status tool pick it up
+// and pass it here - the status note picks it up
 // automatically. Providers reporting ok == false are omitted from the snapshot.
 //
 // It returns nil when no usable provider is given, so callers can treat "no
@@ -130,96 +113,20 @@ func (p *TimeStatusProvider) Status() (string, bool) {
 	return fmt.Sprintf("Current time: %s.", t.Format(format)), true
 }
 
-// PrefillMessages builds the synthetic get_status tool call + result pair that
-// is injected into an LLM request as transient (unrecorded) messages. The pair
-// reads as:
+// StatusNoteMessages builds the transient system note carrying the status
+// snapshot that is injected into an LLM request as an unrecorded message:
 //
-//	assistant: tool_call(get_status)
-//	tool:      <statusText>
+//	system: <statusText>
 //
-// which is the message shape qwen3 is trained on right after a tool result, so
-// the model continues by answering the pending user question with the fresh
-// status already in context - avoiding the recency-anchoring problems a plain
-// system-message append would cause.
-//
-// That trained continuation is also what makes the pair demanding: the model
-// reads the prefilled result as the freshest tool result and answers it. The
-// pair must therefore never follow real tool results, see
-// TransientMessages.Prefill.
-func PrefillMessages(statusText string) []llms.MessageContent {
+// It is inserted right before the pending user question (see
+// insertStatusNote) so the request still ends with the user turn while the
+// note stays fresh. A system note is plain context: unlike the earlier
+// synthetic get_status tool call + result pair it does not read as a pending
+// tool result that the model feels compelled to answer, which made the model
+// answer the time instead of the actual user question (measured with qwen3:
+// "what is the capital of Germany?" was answered with the prefilled time).
+func StatusNoteMessages(statusText string) []llms.MessageContent {
 	return []llms.MessageContent{
-		{
-			Role: llms.ChatMessageTypeAI,
-			Parts: []llms.ContentPart{
-				llms.ToolCall{
-					ID:   statusPrefillID,
-					Type: "function",
-					FunctionCall: &llms.FunctionCall{
-						Name:      statusToolName,
-						Arguments: "{}",
-					},
-				},
-			},
-		},
-		{
-			Role: llms.ChatMessageTypeTool,
-			Parts: []llms.ContentPart{
-				llms.ToolCallResponse{
-					ToolCallID: statusPrefillID,
-					Name:       statusToolName,
-					Content:    statusText,
-				},
-			},
-		},
+		llms.TextParts(llms.ChatMessageTypeSystem, statusText),
 	}
-}
-
-// statusTool is the real built-in get_status tool. It is registered alongside
-// the prefill but not advertised: a model that calls get_status anyway (a
-// "mimic call") still costs only one round-trip and returns fresh data instead
-// of hitting the unknown-tool error path, which in a voice-first UI would mean
-// dead air followed by a spoken error, while the definition stays out of the
-// prompt because the prefill already delivers what it would describe.
-type statusTool struct {
-	provider StatusProvider
-}
-
-// Unadvertised keeps the tool out of the tool definitions of a request: the
-// status is already in the context as the prefilled result of a call, so
-// declaring it would add tokens and invite a call that costs a round-trip.
-// Measured with qwen3 on llama.cpp (see curl.sh): declaring it costs 117 prompt
-// tokens per request, while the model answers from the prefilled result even
-// when its system prompt tells it to call get_status. The tool stays executable
-// for the rare model that calls it anyway, see tools.Unadvertised.
-func (t *statusTool) Unadvertised() bool { return true }
-
-var _ tools.Unadvertised = (*statusTool)(nil)
-
-// Definition is never sent to the model, see Unadvertised. It stays defined
-// because the chat loop resolves calls by name and logs the tool by it.
-func (t *statusTool) Definition() llms.FunctionDefinition {
-	return llms.FunctionDefinition{
-		Name:        statusToolName,
-		Description: "Returns the current status, such as the current time. It is usually already provided automatically; only call this if you need newer data.",
-		Parameters: jsonschema.Definition{
-			Type:       "object",
-			Properties: map[string]jsonschema.Definition{},
-		},
-	}
-}
-
-// Call re-evaluates the StatusProvider so a mimic call genuinely returns fresher
-// data than the prefill that was injected at the start of the request.
-func (t *statusTool) Call(_ context.Context, _ string) (string, error) {
-	if t.provider == nil {
-		return "", errors.New("no status provider configured")
-	}
-
-	text, ok := t.provider.Status()
-	if !ok {
-		slog.Debug("get_status called but no status is available")
-		return "", errors.New("no status available")
-	}
-
-	return text, nil
 }

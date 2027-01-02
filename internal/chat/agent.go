@@ -21,8 +21,8 @@ type Agent struct {
 	ToolLimits   model.ToolResultLimits
 
 	// Status provides the per-request status snapshot that is injected into the
-	// agent's LLM requests as a synthetic get_status tool call + result and
-	// backs the get_status tool. When nil the status prefill is disabled.
+	// agent's LLM requests as a transient system note.
+	// When nil the status note is disabled.
 	Status StatusProvider
 }
 
@@ -57,18 +57,12 @@ func (a *Agent) invoke(ctx context.Context, prompt string, reqNum int64, ch Resp
 		return err
 	}
 
-	// Register the get_status tool and inject the status prefill, mirroring the
-	// main completer so the agent sees fresh status without a tool round-trip.
-	// The tool is registered but not advertised to the agent's model, it only
-	// keeps a mimic call resolving.
-	if a.Status != nil {
-		tools = append(tools, &statusTool{provider: a.Status})
-	}
-
+	// Inject the status note, mirroring the main completer so the agent sees
+	// fresh status without a tool round-trip.
 	var transient TransientMessages
 	if a.Status != nil {
 		if text, ok := a.Status.Status(); ok {
-			transient.Prefill = PrefillMessages(text)
+			transient.Note = StatusNoteMessages(text)
 		}
 	}
 

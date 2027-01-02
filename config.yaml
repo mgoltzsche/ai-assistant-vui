@@ -55,17 +55,18 @@ notification:
   # Omit it to play at full level, use "sound: none" to silence the notification.
   #volume: 0.5
 
-# Injects fresh status (current time) into every request as a synthetic get_status tool call + result,
-# so the model answers time questions without a tool round-trip. The tool itself is not offered
-# to the model: only its result is, which keeps the prompt small and the model from calling it.
+# Injects fresh status (current time) into every request as a transient system note,
+# so the model answers time questions without a tool round-trip. No status tool is
+# offered to the model: the note keeps the prompt small and the model from calling tools
+# for the time.
 # Set enabled: false to turn it off.
 status:
   enabled: true
-  # Instruction about the status prefill. It is appended to the system prompt only for
-  # requests after the intro greeting completed: the intro gets no prefill, so promising
-  # it there would contradict the intro request (the model would answer the pending
-  # "tool result" instead of greeting). Empty omits the instruction.
-  prompt: "The current time is provided automatically as a 'get_status' tool result before your first answer. Never call 'get_status' to answer a question about the time: it is not one of your tools, rely on the provided result."
+  # Instruction about the status note. It is appended to the system prompt only for
+  # requests after the intro greeting completed: the intro gets no note, so promising
+  # it there would contradict the intro request. Empty omits the instruction.
+  # Do not name tools here: mentioning a tool by name primes small models to call it.
+  prompt: "The current time is provided automatically in a system note before your first answer. Answer questions about the time directly from that note, without calling any tool."
   # Go time layout for the spoken time (see time.Format). Empty uses a speakable
   # default ("3:04 PM on Monday, January 2, 2006" -> "7:20 PM on Sunday, December 20, 2026").
   # Examples: "15:04 on Monday, 2 January 2006" (24h) or "3:04 PM" (time only) or "02.01.2006, 15:04 'Uhr'" (german).

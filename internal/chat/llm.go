@@ -52,11 +52,37 @@ type TransientMessages struct {
 	// APIs that require a user message (LocalAI 4) without polluting the history.
 	Always []llms.MessageContent
 
-	// Prefill is a synthetic tool call + result pair that answers the pending
-	// user question up front, e.g. the current time. The completion loop drops it
-	// as soon as real tool results are pending: as the most recent tool result it
-	// would otherwise be answered instead of the real tool results.
-	Prefill []llms.MessageContent
+	// Note is a synthetic system message carrying fresh status (e.g. the
+	// current time), inserted right before the pending user question, see
+	// StatusNoteMessages and insertStatusNote. The completion loop drops it
+	// as soon as real tool results are pending: as the freshest message it
+	// would otherwise compete with the tool results the model is supposed to
+	// reconcile.
+	Note []llms.MessageContent
+}
+
+// insertStatusNote places the status note right before the last user message
+// so the request still ends with the pending user question: models are trained
+// to answer the trailing user turn, and a note appended behind it buries the
+// question under a system turn (measured with qwen3: the model echoed the
+// previous answer instead of answering the new question). Falls back to
+// appending when the messages hold no user message.
+func insertStatusNote(messages, note []llms.MessageContent) []llms.MessageContent {
+	if len(note) == 0 {
+		return messages
+	}
+
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role == llms.ChatMessageTypeHuman {
+			out := make([]llms.MessageContent, 0, len(messages)+len(note))
+			out = append(out, messages[:i]...)
+			out = append(out, note...)
+			out = append(out, messages[i:]...)
+			return out
+		}
+	}
+
+	return append(messages, note...)
 }
 
 type LLM struct {
@@ -142,10 +168,10 @@ func (c *LLM) ChatCompletion(ctx context.Context, reqNum int64, systemPrompt str
 		}
 
 		if _, ok := err.(*reconcileError); ok {
-			// A real tool result is now the most recent context. Drop the synthetic
-			// prefill: as the freshest tool result it would be answered instead of
-			// the real tool results this turn is supposed to reconcile.
-			transient.Prefill = nil
+			// A real tool result is now the most recent context. Drop the status
+			// note: as the freshest message it would compete with the tool
+			// results this turn is supposed to reconcile.
+			transient.Note = nil
 			continue // tool call round-trip, request the next completion
 		}
 
@@ -195,7 +221,7 @@ const (
 // token, in order to warm up the inference server's cache for the given
 // conversation and tool definitions.
 // It takes no transient messages: only the conversation history is shared with
-// the next real request, a synthetic prefill appended here would never recur.
+// the next real request, a status note appended here would never recur.
 func (c *LLM) WarmupChatCompletion(ctx context.Context, reqNum int64, systemPrompt string, toolDefs []tools.Tool, conv *model.Conversation) error {
 	if err := c.ensureLLM(); err != nil {
 		return err
@@ -270,19 +296,14 @@ func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt st
 		return nil, fmt.Errorf("get available tools: %w", err)
 	}
 
-	// Only the advertised tools are offered to the model. Hidden ones (see
-	// tools.Unadvertised, e.g. get_status) stay in the callable list above: they
-	// are executed when the model calls them, they are just not declared.
-	advertised := tools.Advertised(functions)
-
-	llmFunctions := make([]llms.FunctionDefinition, len(advertised))
-	for i, f := range advertised {
+	llmFunctions := make([]llms.FunctionDefinition, len(functions))
+	for i, f := range functions {
 		llmFunctions[i] = f.Definition()
 	}
 
 	messages := conv.Messages(systemPrompt)
 	messages = append(messages, transient.Always...)
-	messages = append(messages, transient.Prefill...)
+	messages = insertStatusNote(messages, transient.Note)
 
 	printMessages(messages)
 
@@ -295,9 +316,10 @@ func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt st
 		c.emitResponseChunk(string(chunk), reqNum, ch)
 		return nil
 	}
-	// The guard uses the callable tools, not the advertised ones: the model can
-	// still emit a call for a hidden tool it saw prefilled, and the JSON deltas
-	// of that call must never be read aloud just because no tool was declared.
+	// The guard uses the callable tools: the model can still emit a call for a
+	// tool it was not offered (e.g. one its system prompt mentions), and the
+	// JSON deltas of that call must never be read aloud just because no tool
+	// was declared.
 	if len(functions) > 0 {
 		functionCalled := false
 

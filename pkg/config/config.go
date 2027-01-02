@@ -116,16 +116,15 @@ type NotificationConfig struct {
 	Volume float64 `json:"volume,omitempty"`
 }
 
-// StatusConfig controls the status prefill: a synthetic get_status tool call +
-// result injected into every LLM request so the model always sees fresh status
-// (currently the current time) without paying a tool round-trip. The tool
-// behind it stays callable but is not offered to the model, only its result is.
+// StatusConfig controls the status note: a system message injected into every
+// LLM request so the model always sees fresh status (currently the current
+// time) without paying a tool round-trip. No status tool is offered to the model.
 type StatusConfig struct {
 	Enabled bool `json:"enabled,omitempty"`
-	// Prompt is an instruction about the status prefill, e.g. that the model
-	// should not call get_status for time questions because the status is
-	// already provided. It is appended to the system prompt only after the
-	// intro greeting completed: the intro itself gets no prefill, so
+	// Prompt is an instruction about the status note, e.g. that the model
+	// should answer time questions from the note instead of calling tools.
+	// It is appended to the system prompt only after the
+	// intro greeting completed: the intro itself gets no note, so
 	// promising it there would contradict the intro request. Empty disables it.
 	Prompt string `json:"prompt,omitempty"`
 	// TimeFormat is a Go time layout (see time.Format) used to render the

@@ -45,14 +45,14 @@ notification:
   # Volume between 0 and 1, relative to the level the selected sound was tuned at.
   #volume: 0.5
 
-# Injects fresh status (current time) into every request as a synthetic
-# get_status tool call + result, so the model answers time questions without a
-# tool round-trip. The tool itself is not offered to the model: only its result
-# is, which keeps the prompt small and the model from calling it.
+# Injects fresh status (current time) into every request as a transient system
+# note, so the model answers time questions without a tool round-trip. No status
+# tool is offered to the model: the note keeps the prompt small and the model
+# from calling tools for the time.
 # Set enabled: false to turn it off.
 status:
   enabled: true
-  prompt: "The current time is provided automatically as a 'get_status' tool result before your first answer. Never call 'get_status' to answer a question about the time: it is not one of your tools, rely on the provided result."
+  prompt: "The current time is provided automatically in a system note before your first answer. Answer questions about the time directly from that note, without calling any tool."
   timeFormat: "3:04 PM on Monday, January 2, 2006"
 
 introPrompt: Initially, start the conversation by asking the user how you can help them and explain that she must say '{wakeWord}' in order to address you.

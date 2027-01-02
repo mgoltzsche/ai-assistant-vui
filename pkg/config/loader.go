@@ -45,7 +45,7 @@ func FromFile(path string) (Configuration, error) {
 		"maxToolResultsTotalChars": func() { cfg.MaxToolResultsTotalChars = DefaultMaxToolResultsTotalChars },
 		"maxCompletionTokens":      func() { cfg.MaxCompletionTokens = DefaultMaxCompletionTokens },
 		"compactionRetries":        func() { cfg.CompactionRetries = DefaultCompactionRetries },
-		// The status prefill is on unless the config opts out via "status: {enabled: false}".
+		// The status note is on unless the config opts out via "status: {enabled: false}".
 		"status": func() { cfg.Status.Enabled = true },
 	}
 	for key, applyDefault := range defaults {

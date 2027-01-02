@@ -1,14 +1,12 @@
 package chat
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/tmc/langchaingo/jsonschema"
 	"github.com/tmc/langchaingo/llms"
 )
 
@@ -16,63 +14,47 @@ import (
 type fakeStatusProvider struct {
 	text string
 	ok   bool
-	// calls counts Status() invocations; when texts is set it is returned
-	// one entry per call (repeating the last entry once exhausted).
-	calls  int
-	texts  []string
-	ignore bool // ignore text/ok, drive responses from texts
 }
 
 func (p *fakeStatusProvider) Status() (string, bool) {
-	p.calls++
-	if p.ignore {
-		if len(p.texts) == 0 {
-			return "", false
-		}
-		i := p.calls - 1
-		if i >= len(p.texts) {
-			i = len(p.texts) - 1
-		}
-		return p.texts[i], true
-	}
 	return p.text, p.ok
 }
 
-func TestPrefillMessagesShape(t *testing.T) {
+func TestStatusNoteMessagesShape(t *testing.T) {
 	const statusText = "Current time: 2026-12-20 19:20 (Europe/Berlin)."
 
-	msgs := PrefillMessages(statusText)
-	require.Len(t, msgs, 2, "the prefill is an assistant tool-call plus a tool result")
+	msgs := StatusNoteMessages(statusText)
+	require.Len(t, msgs, 1, "the status note is a single message")
 
-	// Assistant message: exactly one ToolCall part with the deterministic ID.
-	require.Len(t, msgs[0].Parts, 1, "the assistant message must carry exactly one part")
-	call, ok := msgs[0].Parts[0].(llms.ToolCall)
-	require.True(t, ok, "the assistant part must be a ToolCall")
-	assert.Equal(t, llms.ChatMessageTypeAI, msgs[0].Role)
-	assert.Equal(t, "function", call.Type)
-	assert.Equal(t, statusPrefillID, call.ID)
-	assert.GreaterOrEqual(t, len(call.ID), 5, "ID must be >= 5 chars, model.FormatMessage slices ID[:5]")
-	require.NotNil(t, call.FunctionCall)
-	assert.Equal(t, statusToolName, call.FunctionCall.Name)
-	assert.Equal(t, "{}", call.FunctionCall.Arguments)
-
-	// Tool message: exactly one ToolCallResponse part with a matching ID.
-	require.Len(t, msgs[1].Parts, 1, "the tool message must carry exactly one part")
-	resp, ok := msgs[1].Parts[0].(llms.ToolCallResponse)
-	require.True(t, ok, "the tool part must be a ToolCallResponse")
-	assert.Equal(t, llms.ChatMessageTypeTool, msgs[1].Role)
-	assert.Equal(t, call.ID, resp.ToolCallID, "the tool response ID must match the tool call ID")
-	assert.Equal(t, statusText, resp.Content)
+	assert.Equal(t, llms.ChatMessageTypeSystem, msgs[0].Role,
+		"the status must be a system note: plain context, not a pending tool result")
+	require.Len(t, msgs[0].Parts, 1)
+	text, ok := msgs[0].Parts[0].(llms.TextContent)
+	require.True(t, ok, "the note must carry plain text")
+	assert.Equal(t, statusText, text.Text)
 }
 
-func TestPrefillMessagesIDIsDeterministic(t *testing.T) {
-	first := PrefillMessages("a")
-	second := PrefillMessages("b")
+func TestInsertStatusNoteBeforePendingUserMessage(t *testing.T) {
+	note := StatusNoteMessages("Current time: 2026-12-20 19:20.")
+	system := llms.TextParts(llms.ChatMessageTypeSystem, "prompt")
+	human := llms.TextParts(llms.ChatMessageTypeHuman, "what time is it?")
+	ai := llms.TextParts(llms.ChatMessageTypeAI, "earlier answer")
 
-	idOf := func(msgs []llms.MessageContent) string {
-		return msgs[0].Parts[0].(llms.ToolCall).ID
-	}
-	assert.Equal(t, idOf(first), idOf(second), "the tool-call ID must be stable to keep the prefix cache warm")
+	msgs := insertStatusNote([]llms.MessageContent{system, ai, human}, note)
+	require.Len(t, msgs, 4)
+	assert.Equal(t, llms.ChatMessageTypeSystem, msgs[2].Role,
+		"the note must sit right before the pending user question")
+	assert.Equal(t, llms.ChatMessageTypeHuman, msgs[3].Role,
+		"the request must still end with the user question: models answer the trailing user turn")
+
+	// No user message: the note is appended as a fallback.
+	msgs = insertStatusNote([]llms.MessageContent{system}, note)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, llms.ChatMessageTypeSystem, msgs[1].Role)
+
+	// No note: the messages pass through untouched.
+	msgs = insertStatusNote([]llms.MessageContent{system, human}, nil)
+	require.Len(t, msgs, 2)
 }
 
 func TestTimeStatusProviderRoundsToMinuteAndIsSpeakable(t *testing.T) {
@@ -153,38 +135,4 @@ func TestCompositeStatusProvider(t *testing.T) {
 		assert.Nil(t, NewStatusProvider(), "no providers means status disabled")
 		assert.Nil(t, NewStatusProvider(nil, nil))
 	})
-}
-
-func TestStatusToolDefinition(t *testing.T) {
-	tool := &statusTool{provider: &fakeStatusProvider{}}
-
-	def := tool.Definition()
-	assert.Equal(t, statusToolName, def.Name)
-
-	params, ok := def.Parameters.(jsonschema.Definition)
-	require.True(t, ok, "parameters must be a jsonschema.Definition")
-	assert.Equal(t, jsonschema.Object, params.Type)
-
-	assert.True(t, tool.Unadvertised(),
-		"the status tool arrives prefilled, so it must not be offered to the model")
-}
-
-func TestStatusToolCallReturnsFreshData(t *testing.T) {
-	provider := &fakeStatusProvider{ignore: true, texts: []string{"snapshot-1", "snapshot-2"}}
-	tool := &statusTool{provider: provider}
-
-	first, err := tool.Call(context.Background(), "{}")
-	require.NoError(t, err)
-	assert.Equal(t, "snapshot-1", first)
-
-	second, err := tool.Call(context.Background(), "{}")
-	require.NoError(t, err)
-	assert.Equal(t, "snapshot-2", second, "the tool must re-evaluate the provider so a mimic call returns fresher data")
-}
-
-func TestStatusToolCallFailsWhenNoStatus(t *testing.T) {
-	tool := &statusTool{provider: &fakeStatusProvider{ok: false}}
-
-	_, err := tool.Call(context.Background(), "{}")
-	require.Error(t, err)
 }
