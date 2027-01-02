@@ -2,10 +2,10 @@
 tools:
   # research tools
   websearch:
-    description: Search the web for a given query.
+    description: Search the web.
     parameters:
       query:
-        description: The query keywords to search the web for.
+        description: Search keywords.
     container:
       # DuckDuckGo search
       image: jaymoulin/ddgr:v2.2
@@ -17,7 +17,7 @@ tools:
     description: Search Wikipedia for a given name.
     parameters:
       query:
-        description: The name of the thing to search on Wikipedia.
+        description: The name to look up.
     container:
       # Using yq instead of jq here since official jq image doesn't ship curl/wget
       image: mikefarah/yq:4
@@ -29,10 +29,10 @@ tools:
           RESPONSE="$(wget -qO - "https://en.wikipedia.org/w/api.php?format=json&action=query&titles=$QUERY&prop=extracts&explaintext=true")"
           echo "$RESPONSE" | yq eval -e '.query.pages.*.extract'
   news:
-    description: Obtain the latest news about a given topic by scraping the New York Times website.
+    description: Get the latest news about a topic.
     parameters:
       topic:
-        description: The topic to find news about.
+        description: News topic.
         required: false
     container:
       image: alpine/lynx:2.9.2
@@ -47,10 +47,10 @@ tools:
 
   # weather tools
   weather:
-    description: Get the current outdoor weather for a given location.
+    description: Get the current weather.
     parameters:
       location:
-        description: The city or location to get the outdoor weather for. Defaults to the caller's location when omitted.
+        description: City or location. Defaults to the caller's location.
         required: false
     container:
       image: alpine/curl:8.24.0
@@ -85,7 +85,7 @@ tools:
         type: integer
         minValue: 0
         maxValue: 100
-        description: The volume to set. The volume is a percentage value between 0 and 100.
+        description: Volume percentage between 0 and 100.
     container:
       # Using yq instead of jq here since official jq image doesn't ship curl/wget
       image: mikefarah/yq:4
@@ -105,7 +105,7 @@ tools:
             (printf 'Failed to set volume: '; yq eval -e '.error.data.message' < /tmp/response 2>/dev/null >&2 || cat /tmp/response; false)
           echo "The volume is set to $PARAM_VOLUME%."
   next_song:
-    description: Make the music player play the next song, skipping the one that is currently being played.
+    description: Skip the current song and play the next one.
     container:
       # Using yq instead of jq here since official jq image doesn't ship curl/wget
       image: mikefarah/yq:4
