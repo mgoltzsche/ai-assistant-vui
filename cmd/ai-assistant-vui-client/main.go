@@ -84,7 +84,7 @@ func main() {
 	flag.DurationVar(&opts.WakeWordCooldown, "wake-word-cooldown", 2*time.Second, "minimum time between two wake word detections")
 	flag.StringVar(&opts.ONNXRuntimeLib, "onnxruntime-lib", "", "path to the libonnxruntime shared library (defaults to the system library search)")
 	flag.DurationVar(&opts.MinSpeechDuration, "min-speech-duration", 250*time.Millisecond, "minimum speech duration of a voice segment, shorter segments are treated as misfires")
-	flag.DurationVar(&opts.EndSilence, "end-silence", 800*time.Millisecond, "trailing silence duration that ends a voice segment")
+	flag.DurationVar(&opts.EndSilence, "end-silence", 600*time.Millisecond, "trailing silence duration that ends a voice segment")
 	flag.DurationVar(&opts.Preroll, "preroll", 300*time.Millisecond, "audio duration included in front of a voice segment start")
 	flag.DurationVar(&opts.MaxDuration, "max-duration", 25*time.Second, "maximum duration of a voice segment")
 	cli.ParseFlagsWithEnvVars(flag.CommandLine, "VUIC_")

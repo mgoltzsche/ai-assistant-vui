@@ -108,7 +108,7 @@ func testSegmenterConfig() segmenterConfig {
 		SampleRate:        sampleRate,
 		Threshold:         0.5,
 		MinSpeechDuration: 250 * time.Millisecond,
-		EndSilence:        800 * time.Millisecond,
+		EndSilence:        600 * time.Millisecond,
 		Preroll:           300 * time.Millisecond,
 		MaxDuration:       10 * time.Second,
 	}
@@ -412,7 +412,7 @@ func TestSegmenterSilero(t *testing.T) {
 		ModelPath:         model,
 		Threshold:         0.5,
 		MinSpeechDuration: 250 * time.Millisecond,
-		EndSilence:        800 * time.Millisecond,
+		EndSilence:        600 * time.Millisecond,
 		Preroll:           300 * time.Millisecond,
 		MaxDuration:       10 * time.Second,
 	})
