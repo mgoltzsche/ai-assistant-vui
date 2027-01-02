@@ -132,7 +132,7 @@ func (c *LLM) ChatCompletion(ctx context.Context, reqNum int64, systemPrompt str
 			fns = tools.NewCallLoopPreventingProvider(nil)
 		}
 
-		err := c.createChatCompletion(ctx, reqNum, systemPrompt, fns, conv, ch, transient)
+		err := c.createChatCompletion(ctx, reqNum, systemPrompt, fns, conv, ch, transient, false)
 		if err == nil {
 			return nil
 		}
@@ -201,7 +201,6 @@ func (c *LLM) WarmupChatCompletion(ctx context.Context, reqNum int64, systemProm
 		return err
 	}
 
-	// TODO: differentiate logs of warmup requests from real ones somehow.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -215,17 +214,19 @@ func (c *LLM) WarmupChatCompletion(ctx context.Context, reqNum int64, systemProm
 	}()
 
 	fns := tools.NewCallLoopPreventingProvider(toolDefs)
-	_, err := c.generateContent(ctx, reqNum, systemPrompt, fns, conv, ResponseChan(ignore), TransientMessages{})
+	_, err := c.generateContent(ctx, reqNum, systemPrompt, fns, conv, ResponseChan(ignore), TransientMessages{}, true)
 
 	return err
 }
 
-func (c *LLM) createChatCompletion(ctx context.Context, reqNum int64, systemPrompt string, fns *tools.CallLoopPreventingProvider, conv *model.Conversation, ch ResponseSink, transient TransientMessages) error {
+// warmup marks the completion as a cache warmup request, which is only logged
+// differently: it is dropped after the first token.
+func (c *LLM) createChatCompletion(ctx context.Context, reqNum int64, systemPrompt string, fns *tools.CallLoopPreventingProvider, conv *model.Conversation, ch ResponseSink, transient TransientMessages, warmup bool) error {
 	if conv.RequestCounter() > reqNum {
 		return nil // skip outdated request (user requested something else)
 	}
 
-	toolCalls, err := c.generateContent(ctx, reqNum, systemPrompt, fns, conv, ch, transient)
+	toolCalls, err := c.generateContent(ctx, reqNum, systemPrompt, fns, conv, ch, transient, warmup)
 	if err != nil {
 		return err
 	}
@@ -258,7 +259,7 @@ func (c *LLM) createChatCompletion(ctx context.Context, reqNum int64, systemProm
 	return nil
 }
 
-func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt string, fns *tools.CallLoopPreventingProvider, conv *model.Conversation, ch ResponseSink, transient TransientMessages) ([]llms.ToolCall, error) {
+func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt string, fns *tools.CallLoopPreventingProvider, conv *model.Conversation, ch ResponseSink, transient TransientMessages, warmup bool) ([]llms.ToolCall, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -284,6 +285,11 @@ func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt st
 	messages = append(messages, transient.Prefill...)
 
 	printMessages(messages)
+
+	// Per-stage latency tracking: reqStart is set right before the request goes
+	// out, firstToken marks the arrival of the first streamed chunk.
+	var reqStart time.Time
+	firstToken := false
 
 	streamingFunc := func(_ context.Context, chunk []byte) error {
 		c.emitResponseChunk(string(chunk), reqNum, ch)
@@ -329,10 +335,17 @@ func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt st
 			return nil
 		}
 
+		if !firstToken {
+			firstToken = true
+			slog.Debug("llm: first token received", "reqNum", reqNum, "warmup", warmup, "timeToFirstToken", time.Since(reqStart))
+		}
+
 		slog.Debug(fmt.Sprintf("received chunk %q", string(chunk)))
 
 		return streamingFunc(ctx, chunk)
 	}
+
+	reqStart = time.Now()
 
 	resp, err := c.llm.GenerateContent(ctx,
 		messages,
@@ -349,6 +362,8 @@ func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt st
 		// is incomplete, so its tool calls must not be executed.
 		return nil, nil
 	}
+
+	slog.Debug("llm: completion finished", "reqNum", reqNum, "warmup", warmup, "duration", time.Since(reqStart))
 
 	warnOnTruncatedCompletion(resp, c.MaxTokens)
 
@@ -482,7 +497,9 @@ func handleToolCall(ctx context.Context, toolCall llms.ToolCall, reqNum int64, f
 		})
 	}
 
+	toolStart := time.Now()
 	result, err := callTool(ctx, toolCall, fns)
+	slog.Debug("tool: call completed", "tool", call.Name, "duration", time.Since(toolStart))
 	if err != nil {
 		if IsResponseDelegated(err) {
 			return err

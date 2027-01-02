@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/mgoltzsche/ai-assistant-vui/internal/model"
 	"github.com/mgoltzsche/ai-assistant-vui/internal/textutil"
@@ -68,7 +69,7 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 				// The intro runs concurrently to the first real user request, so it uses
 				// its own recorder to keep its sentence collection separate.
 				// The greeting is streamed to the user but not recorded in the conversation.
-				introRecorder := &responseRecorder{output: ch, conv: conv, noRecord: true, wakeWord: c.WakeWord}
+				introRecorder := &responseRecorder{output: ch, conv: conv, noRecord: true, wakeWord: c.WakeWord, start: time.Now()}
 
 				introPrompt := fmt.Sprintf("%s\n%s", c.SystemPrompt, c.IntroPrompt)
 				// The intro is not a real user request: the "Hi" message is only added to the
@@ -163,6 +164,8 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 				}
 			}
 
+			recorder.start = time.Now()
+
 			err = c.LLM.ChatCompletion(ctx, req.RequestNum, systemPrompt, toolDefs, conv, recorder, TransientMessages{Prefill: statusPrefill})
 			if err != nil {
 				slog.Error("chat completion failed", "err", err)
@@ -240,12 +243,19 @@ type responseRecorder struct {
 	wakeWord       string
 	lastRequestNum int64
 	firstSentence  bool
+	// start is when the current request's completion began, used to log the
+	// time to the first emitted sentence. Zero disables that log.
+	start time.Time
+	// firstLogged tracks whether the first-sentence timing was logged for
+	// the current request already.
+	firstLogged bool
 }
 
 func (r *responseRecorder) Send(chunk ResponseChunk) {
 	if chunk.RequestNum != r.lastRequestNum {
 		r.lastRequestNum = chunk.RequestNum
 		r.firstSentence = true
+		r.firstLogged = false
 	}
 
 	switch chunk.Type {
@@ -281,6 +291,11 @@ func (r *responseRecorder) Send(chunk ResponseChunk) {
 					Type:       model.MessageTypeChunk,
 					RequestNum: chunk.RequestNum,
 					Text:       sentence,
+				}
+				if !r.firstLogged && !r.start.IsZero() {
+					r.firstLogged = true
+					slog.Debug("chat: first sentence emitted", "reqNum", chunk.RequestNum,
+						"sinceRequestStart", time.Since(r.start))
 				}
 			}
 		}

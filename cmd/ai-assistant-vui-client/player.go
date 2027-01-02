@@ -21,6 +21,9 @@ type playChunk struct {
 	sentence int
 	samples  []int16
 	pos      int
+	// receivedAt is when the sentence arrived from the server, used to log
+	// how long it waited for playback to start.
+	receivedAt time.Time
 }
 
 // player plays the assistant's speech through an audio output device. Each
@@ -138,6 +141,10 @@ func (p *player) fillLocked(out []int16) int {
 		chunk := p.queue[0]
 		p.queue = p.queue[1:]
 		p.playing = &chunk
+		if !chunk.receivedAt.IsZero() {
+			slog.Debug("player: sentence playback started", "sentence", chunk.sentence,
+				"queuedFor", time.Since(chunk.receivedAt))
+		}
 	}
 
 	n := copy(out, p.playing.samples[p.playing.pos:])
@@ -166,7 +173,7 @@ func (p *player) Play(wavData []byte) {
 	p.nextSentence++
 	id := p.nextSentence
 	p.sentences[id] = resampled
-	chunk := playChunk{sentence: id, samples: resampled}
+	chunk := playChunk{sentence: id, samples: resampled, receivedAt: time.Now()}
 	if p.paused {
 		p.held = append(p.held, chunk)
 	} else {

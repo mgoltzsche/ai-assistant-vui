@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/mgoltzsche/ai-assistant-vui/internal/model"
 )
@@ -28,7 +29,9 @@ func (t *Transcriber) Transcribe(ctx context.Context, input <-chan AudioMessage)
 		defer close(ch)
 
 		for msg := range input {
+			start := time.Now()
 			result, err := t.Service.Transcribe(ctx, msg.WaveData)
+			slog.Debug("stt: utterance transcribed", "duration", time.Since(start), "audioBytes", len(msg.WaveData))
 			if err != nil {
 				slog.Error(fmt.Sprintf("transcribe: %s", err))
 				ch <- model.Message{Signal: model.SignalResumed}

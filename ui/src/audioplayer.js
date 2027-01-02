@@ -21,6 +21,8 @@ export class RealTimeAudioPlayer {
     this.activeSources = [];
     this.paused = false;
     this.pausedChunks = [];
+    // Last sentence whose playback-start timing was logged, see playBuffer.
+    this.lastLoggedSentence = 0;
     // One-shot callbacks armed via onSpeechDrained, fired when all received
     // speech has been played.
     this.drainCallbacks = [];
@@ -37,11 +39,14 @@ export class RealTimeAudioPlayer {
     // The browser is natively resampling the provided samples to AudioContext.sampleRate
     const wav = parseWaveFile(bytes)
     const id = ++this.sentenceId;
+    // Received-on clock, on the AudioContext timeline, used to log how long a
+    // sentence waited between arrival and audible playback.
+    const receivedAt = this.audioCtx.currentTime;
     const chunks = [...audioBufferChunksFromSamples(wav.samples, wav.sampleRate, wav.numChannels, this.audioCtx, this.BUFFER_DURATION)];
     this.sentenceChunks.set(id, chunks);
     const target = this.paused ? this.pausedChunks : this.playbackQueue;
     for (const buffer of chunks) {
-      target.push({buffer, sentenceId: id});
+      target.push({buffer, sentenceId: id, receivedAt});
     }
   }
 
@@ -82,7 +87,7 @@ export class RealTimeAudioPlayer {
     if (timeAhead < SCHEDULE_AHEAD_SEC) {
       if (this.playbackQueue.length > 0) {
         const entry = this.playbackQueue.shift();
-        this.playBuffer(entry.buffer, entry.sentenceId);
+        this.playBuffer(entry.buffer, entry.sentenceId, entry.receivedAt);
       } else if (timeAhead < MIN_BUFFER_SEC) {
         const silence = this.createSilenceBuffer(this.BUFFER_DURATION);
         this.playBuffer(silence);
@@ -94,7 +99,7 @@ export class RealTimeAudioPlayer {
     }
   }
 
-  playBuffer(buffer, sentenceId) {
+  playBuffer(buffer, sentenceId, receivedAt) {
     const source = this.audioCtx.createBufferSource();
     source.buffer = buffer;
     source.connect(this.audioCtx.destination);
@@ -102,6 +107,13 @@ export class RealTimeAudioPlayer {
     const playAt = Math.max(this.audioCtx.currentTime, this.startTime);
     source.start(playAt);
     this.startTime = playAt + buffer.duration;
+
+    // Log the queue delay once per sentence: time between the sentence's
+    // audio arriving and its playback being scheduled to start.
+    if (sentenceId !== undefined && receivedAt !== undefined && sentenceId !== this.lastLoggedSentence) {
+      this.lastLoggedSentence = sentenceId;
+      console.debug(`player: sentence ${sentenceId} playback starts after ${(playAt - receivedAt).toFixed(3)}s queue delay`);
+    }
 
     const track = {source, sentenceId, startAt: playAt, duration: buffer.duration};
     this.activeSources.push(track);
