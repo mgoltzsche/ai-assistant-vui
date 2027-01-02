@@ -138,8 +138,9 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 				toolDefs = append(toolDefs, agent.AsTool(req.RequestNum, recorder))
 			}
 
-			// Register the get_status tool whenever a status provider is configured,
-			// so a model that calls it anyway (a "mimic call") resolves via the real
+			// Register the get_status tool whenever a status provider is configured.
+			// It is not offered to the model (see tools.Unadvertised), it only keeps
+			// a model that calls it anyway (a "mimic call") resolving via the real
 			// tool instead of hitting the unknown-tool error path.
 			if c.Status != nil {
 				toolDefs = append(toolDefs, &statusTool{provider: c.Status})

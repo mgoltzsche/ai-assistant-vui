@@ -156,12 +156,17 @@ func TestCompositeStatusProvider(t *testing.T) {
 }
 
 func TestStatusToolDefinition(t *testing.T) {
-	def := (&statusTool{provider: &fakeStatusProvider{}}).Definition()
+	tool := &statusTool{provider: &fakeStatusProvider{}}
+
+	def := tool.Definition()
 	assert.Equal(t, statusToolName, def.Name)
 
 	params, ok := def.Parameters.(jsonschema.Definition)
 	require.True(t, ok, "parameters must be a jsonschema.Definition")
 	assert.Equal(t, jsonschema.Object, params.Type)
+
+	assert.True(t, tool.Unadvertised(),
+		"the status tool arrives prefilled, so it must not be offered to the model")
 }
 
 func TestStatusToolCallReturnsFreshData(t *testing.T) {

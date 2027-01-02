@@ -272,8 +272,9 @@ func TestStatusPrefillInjectedAndNotRecorded(t *testing.T) {
 	require.True(t, ok, "the request must end with the synthetic get_status prefill pair")
 	assert.Equal(t, "Current time: 2026-12-20 19:20.", status)
 
-	// ...and get_status is offered as a real tool.
-	assert.Contains(t, captured.functionNames(t, 0), statusToolName)
+	// ...but get_status is not offered as a tool: the prefilled result replaces
+	// its definition, the tool only stays executable for mimic calls.
+	assert.NotContains(t, captured.functionNames(t, 0), statusToolName)
 
 	// The prefill pair is transient: it must not be recorded in the conversation.
 	for _, m := range conv.State().Messages {
@@ -336,6 +337,11 @@ func TestStatusPrefillDroppedAfterRealToolCall(t *testing.T) {
 	require.True(t, ok, "the first turn must carry the prefill pair")
 	assert.Equal(t, "snapshot-1", status)
 
+	// Regular tools stay advertised, the hidden status tool does not.
+	names := captured.functionNames(t, 0)
+	assert.Contains(t, names, "fake_tool")
+	assert.NotContains(t, names, statusToolName)
+
 	// The reconcile turn must end with the real tool result and carry no
 	// synthetic pair.
 	second := captured.fullMessages(t, 1)
@@ -382,7 +388,9 @@ func TestPrefillSurvivesRetryWithoutToolCall(t *testing.T) {
 
 // TestMimicStatusCallReplacesPrefill verifies that a model calling get_status
 // anyway costs one round-trip and leaves exactly one status result in the
-// request: the real tool result replaces the synthetic one.
+// request: the real tool result replaces the synthetic one. The tool is not
+// advertised, so this also covers that a hidden tool stays executable and that
+// its call is never read aloud.
 func TestMimicStatusCallReplacesPrefill(t *testing.T) {
 	captured := &capturedChatRequests{}
 	var firstTurn int32 = 1
@@ -418,10 +426,19 @@ func TestMimicStatusCallReplacesPrefill(t *testing.T) {
 	}
 	responses, err := completer.Run(context.Background(), requests, conv)
 	require.NoError(t, err)
-	drainResponses(t, responses)
+	chunks := drainResponses(t, responses)
 
 	require.True(t, endsWithPrefillPair(captured.fullMessages(t, 0)),
 		"the first turn must carry the prefill pair")
+	assert.NotContains(t, captured.functionNames(t, 0), statusToolName,
+		"the model mimics the prefilled call, it is not invited by a tool definition")
+	for _, c := range chunks {
+		if c.UserOnly || c.Type != model.MessageTypeChunk {
+			continue
+		}
+		assert.NotContains(t, c.Text, statusToolName,
+			"the deltas of the mimic call must not be read aloud, hidden tools are still tool calls")
+	}
 
 	second := captured.fullMessages(t, 1)
 	assert.False(t, endsWithPrefillPair(second), "the reconcile turn must not carry the synthetic pair")
@@ -651,7 +668,7 @@ func TestStatusPromptWithoutStatusProvider(t *testing.T) {
 		"without a status provider there is no prefill, so the instruction must be omitted")
 }
 
-func TestWarmupCarriesStatusToolDef(t *testing.T) {
+func TestWarmupDoesNotAdvertiseStatusTool(t *testing.T) {
 	captured := &capturedChatRequests{}
 	llm := &LLM{LLMConfig: LLMConfig{
 		ServerURL: "http://localhost:1",
@@ -673,11 +690,11 @@ func TestWarmupCarriesStatusToolDef(t *testing.T) {
 	msgs := captured.fullMessages(t, 0)
 	assert.False(t, endsWithPrefillPair(msgs),
 		"the warmup must not carry the prefill pair: it follows the user request, which the warmup cannot know")
-	assert.Contains(t, captured.functionNames(t, 0), statusToolName,
-		"the warmup request must offer the same get_status tool as the real request")
+	assert.NotContains(t, captured.functionNames(t, 0), statusToolName,
+		"the warmup must offer exactly what the real request offers, so hidden tools stay hidden")
 }
 
-func TestAgentCarriesStatusPrefillAndTool(t *testing.T) {
+func TestAgentCarriesStatusPrefillWithoutAdvertisedTool(t *testing.T) {
 	captured := &capturedChatRequests{}
 	llm := LLM{LLMConfig: LLMConfig{
 		ServerURL: "http://localhost:1",
@@ -704,5 +721,6 @@ func TestAgentCarriesStatusPrefillAndTool(t *testing.T) {
 	status, ok := prefillStatusText(msgs)
 	require.True(t, ok, "the agent request must carry the get_status prefill pair")
 	assert.Equal(t, "Current time: 2026-12-20 19:20.", status)
-	assert.Contains(t, captured.functionNames(t, 0), statusToolName)
+	assert.NotContains(t, captured.functionNames(t, 0), statusToolName,
+		"the agent must not be offered the status tool either: its result is prefilled")
 }

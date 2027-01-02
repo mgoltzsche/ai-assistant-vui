@@ -269,8 +269,13 @@ func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt st
 		return nil, fmt.Errorf("get available tools: %w", err)
 	}
 
-	llmFunctions := make([]llms.FunctionDefinition, len(functions))
-	for i, f := range functions {
+	// Only the advertised tools are offered to the model. Hidden ones (see
+	// tools.Unadvertised, e.g. get_status) stay in the callable list above: they
+	// are executed when the model calls them, they are just not declared.
+	advertised := tools.Advertised(functions)
+
+	llmFunctions := make([]llms.FunctionDefinition, len(advertised))
+	for i, f := range advertised {
 		llmFunctions[i] = f.Definition()
 	}
 
@@ -284,7 +289,10 @@ func (c *LLM) generateContent(ctx context.Context, reqNum int64, systemPrompt st
 		c.emitResponseChunk(string(chunk), reqNum, ch)
 		return nil
 	}
-	if len(llmFunctions) > 0 {
+	// The guard uses the callable tools, not the advertised ones: the model can
+	// still emit a call for a hidden tool it saw prefilled, and the JSON deltas
+	// of that call must never be read aloud just because no tool was declared.
+	if len(functions) > 0 {
 		functionCalled := false
 
 		streamingFunc = func(_ context.Context, chunk []byte) error {

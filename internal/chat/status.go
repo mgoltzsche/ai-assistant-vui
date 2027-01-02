@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mgoltzsche/ai-assistant-vui/internal/tools"
 	"github.com/tmc/langchaingo/jsonschema"
 	"github.com/tmc/langchaingo/llms"
 )
@@ -174,13 +175,28 @@ func PrefillMessages(statusText string) []llms.MessageContent {
 }
 
 // statusTool is the real built-in get_status tool. It is registered alongside
-// the prefill so a model that calls get_status anyway (a "mimic call") costs one
-// round-trip and returns fresh data instead of hitting the unknown-tool error
-// path, which in a voice-first UI would mean dead air followed by a spoken error.
+// the prefill but not advertised: a model that calls get_status anyway (a
+// "mimic call") still costs only one round-trip and returns fresh data instead
+// of hitting the unknown-tool error path, which in a voice-first UI would mean
+// dead air followed by a spoken error, while the definition stays out of the
+// prompt because the prefill already delivers what it would describe.
 type statusTool struct {
 	provider StatusProvider
 }
 
+// Unadvertised keeps the tool out of the tool definitions of a request: the
+// status is already in the context as the prefilled result of a call, so
+// declaring it would add tokens and invite a call that costs a round-trip.
+// Measured with qwen3 on llama.cpp (see curl.sh): declaring it costs 117 prompt
+// tokens per request, while the model answers from the prefilled result even
+// when its system prompt tells it to call get_status. The tool stays executable
+// for the rare model that calls it anyway, see tools.Unadvertised.
+func (t *statusTool) Unadvertised() bool { return true }
+
+var _ tools.Unadvertised = (*statusTool)(nil)
+
+// Definition is never sent to the model, see Unadvertised. It stays defined
+// because the chat loop resolves calls by name and logs the tool by it.
 func (t *statusTool) Definition() llms.FunctionDefinition {
 	return llms.FunctionDefinition{
 		Name:        statusToolName,

@@ -59,6 +59,8 @@ func (a *Agent) invoke(ctx context.Context, prompt string, reqNum int64, ch Resp
 
 	// Register the get_status tool and inject the status prefill, mirroring the
 	// main completer so the agent sees fresh status without a tool round-trip.
+	// The tool is registered but not advertised to the agent's model, it only
+	// keeps a mimic call resolving.
 	if a.Status != nil {
 		tools = append(tools, &statusTool{provider: a.Status})
 	}

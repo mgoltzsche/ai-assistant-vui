@@ -118,7 +118,8 @@ type NotificationConfig struct {
 
 // StatusConfig controls the status prefill: a synthetic get_status tool call +
 // result injected into every LLM request so the model always sees fresh status
-// (currently the current time) without paying a tool round-trip.
+// (currently the current time) without paying a tool round-trip. The tool
+// behind it stays callable but is not offered to the model, only its result is.
 type StatusConfig struct {
 	Enabled bool `json:"enabled,omitempty"`
 	// Prompt is an instruction about the status prefill, e.g. that the model
