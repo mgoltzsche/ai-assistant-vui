@@ -375,7 +375,7 @@ func (c *Conversation) Messages(systemPrompt string) []llms.MessageContent {
 	msgs := c.state.Messages
 	msgContents := make([]llms.MessageContent, len(msgs)+1)
 
-	stateYAML, err := yaml.Marshal(c.state)
+	stateYAML, err := yaml.Marshal(c.state.StructuredConversationState)
 	if err != nil {
 		panic(err)
 	}
