@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -100,6 +101,36 @@ func TestToolResultTotalBudget(t *testing.T) {
 	assert.Equal(t, strings.Repeat("c", 300), contents[2])
 	assert.Equal(t, "[truncated]", contents[0])
 	assert.Equal(t, "[truncated]", contents[1])
+}
+
+func TestAddCancelFuncIfCurrent(t *testing.T) {
+	t.Run("registers for the current request", func(t *testing.T) {
+		conv := NewConversation(0, 0, ToolResultLimits{})
+		reqNum := conv.AddUserRequest(llms.TextPart("hi"))
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		require.True(t, conv.AddCancelFuncIfCurrent(reqNum, cancel))
+
+		conv.AddUserRequest(llms.TextPart("next")) // interrupts the ongoing operation
+
+		select {
+		case <-ctx.Done():
+		default:
+			t.Fatal("the newer request should have cancelled the registered context")
+		}
+	})
+
+	t.Run("rejects an outdated request", func(t *testing.T) {
+		conv := NewConversation(0, 0, ToolResultLimits{})
+		reqNum := conv.AddUserRequest(llms.TextPart("hi"))
+		conv.AddUserRequest(llms.TextPart("next")) // a newer request arrived first
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		assert.False(t, conv.AddCancelFuncIfCurrent(reqNum, cancel))
+		assert.NoError(t, ctx.Err(), "a rejected context must not be registered, hence not cancelled")
+	})
 }
 
 func TestTrimMessages(t *testing.T) {

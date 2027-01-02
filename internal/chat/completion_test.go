@@ -266,6 +266,51 @@ func sseChatCompletionResponse(content string) *http.Response {
 	}
 }
 
+// jsonChatCompletionResponse builds an OpenAI-compatible non-streaming response,
+// the shape the compaction client expects since it requests without streaming.
+func jsonChatCompletionResponse(content string) *http.Response {
+	body, err := json.Marshal(map[string]any{
+		"choices": []any{map[string]any{
+			"message": map[string]string{"role": "assistant", "content": content},
+		}},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(string(body))),
+	}
+}
+
+// requestKinds classifies the captured LLM requests: compaction by its prompt,
+// warmup by the trailing assistant message (real requests end with a user message).
+func requestKinds(c *capturedChatRequests) []string {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+
+	kinds := make([]string, 0, len(c.bodies))
+	for _, body := range c.bodies {
+		if strings.Contains(body, "Extract the topics and facts") {
+			kinds = append(kinds, "compaction")
+			continue
+		}
+		var req struct {
+			Messages []struct {
+				Role string `json:"role"`
+			} `json:"messages"`
+		}
+		kind := "real"
+		if err := json.Unmarshal([]byte(body), &req); err == nil && len(req.Messages) > 0 &&
+			req.Messages[len(req.Messages)-1].Role == "assistant" {
+			kind = "warmup"
+		}
+		kinds = append(kinds, kind)
+	}
+	return kinds
+}
+
 // drainResponses reads the response stream until it is closed, failing instead of hanging on that never happens.
 // It returns all chunks read from the stream.
 func drainResponses(t *testing.T, ch <-chan ResponseChunk) []ResponseChunk {
@@ -431,4 +476,64 @@ func TestInterruptedIntroDoesNotMergeIntoFirstUserRequest(t *testing.T) {
 	require.Len(t, history, 2, "the dropped intro must not leave a user message in the conversation")
 	assert.Equal(t, "human: What is the weather?", model.FormatMessage(history[0]))
 	assert.Equal(t, "ai: It is sunny today.", model.FormatMessage(history[1]))
+}
+
+// TestCompactionSkippedForInterruptedRequest verifies that compaction and
+// warmup are skipped for a request interrupted by a newer one, while the
+// final request is still compacted.
+func TestCompactionSkippedForInterruptedRequest(t *testing.T) {
+	captured := &capturedChatRequests{}
+	requests := make(chan ChatCompletionRequest, 1)
+	var conv *model.Conversation
+	llmConfig := LLMConfig{
+		ServerURL: "http://localhost:1",
+		APIKey:    "test",
+		HTTPClient: doerFunc(func(req *http.Request) (*http.Response, error) {
+			b, err := io.ReadAll(req.Body)
+			if err != nil {
+				return nil, err
+			}
+			body := string(b)
+			n := captured.add(body)
+
+			if strings.Contains(body, "Extract the topics and facts") {
+				return jsonChatCompletionResponse(`{"topics": [], "facts": []}`), nil
+			}
+			if n == 1 {
+				// The user interrupts the first response with a follow-up.
+				reqNum := conv.AddUserRequest(llms.TextPart("Actually, what is the capital of Italy?"))
+				requests <- ChatCompletionRequest{RequestNum: reqNum}
+				close(requests)
+
+				return sseChatCompletionResponse("Paris."), nil
+			}
+
+			return sseChatCompletionResponse("Rome."), nil
+		}),
+	}
+	conv = model.NewConversation(0, 0, model.ToolResultLimits{})
+	// Seed enough history that compaction would run if the request were current.
+	reqNum := conv.AddUserRequest(llms.TextPart("What is the capital of Germany?"))
+	conv.AddAIResponse(reqNum, "The capital of Germany is Berlin.")
+	reqNum = conv.AddUserRequest(llms.TextPart("Tell me more about it."))
+	conv.AddAIResponse(reqNum, "Berlin is the capital and largest city of Germany.")
+	firstReq := conv.AddUserRequest(llms.TextPart("What is the capital of France?"))
+	requests <- ChatCompletionRequest{RequestNum: firstReq}
+
+	completer := &Completer{
+		LLM:          LLM{LLMConfig: llmConfig},
+		Compaction:   &ConversationCompaction{LLMConfig: llmConfig},
+		SystemPrompt: "You are a helpful assistant.",
+		Tools:        tools.Noop(),
+	}
+	responses, err := completer.Run(context.Background(), requests, conv)
+	require.NoError(t, err)
+	drainResponses(t, responses)
+
+	assert.Equal(t, []string{"real", "real", "compaction", "warmup"}, requestKinds(captured),
+		"the interrupted request must not be compacted, the final one must be")
+
+	history := conv.State().Messages
+	require.Len(t, history, 1, "the final compaction retained the last message")
+	assert.Contains(t, model.FormatMessage(history[0]), "Rome.")
 }

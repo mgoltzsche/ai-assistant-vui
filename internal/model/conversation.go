@@ -96,6 +96,22 @@ func (c *Conversation) AddCancelFunc(fn context.CancelFunc) {
 	c.cancelFuncs = append(c.cancelFuncs, fn)
 }
 
+// AddCancelFuncIfCurrent registers the cancel func unless a newer user request
+// than reqNum has already arrived, reporting whether it was registered.
+// AddUserRequest only cancels funcs registered before it, so late registrations
+// would never be cancelled; the check is atomic with the registration.
+func (c *Conversation) AddCancelFuncIfCurrent(reqNum int64, fn context.CancelFunc) bool {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+
+	if c.requestCounter > reqNum {
+		return false
+	}
+
+	c.cancelFuncs = append(c.cancelFuncs, fn)
+	return true
+}
+
 func (c *Conversation) RequestCounter() int64 {
 	return c.requestCounter
 }

@@ -174,6 +174,26 @@ func newCompactionTestConversation() *model.Conversation {
 	return conv
 }
 
+// TestRunCompactionSkipsOutdatedRequest verifies that compaction and warmup
+// are skipped when a newer user request is already pending.
+func TestRunCompactionSkipsOutdatedRequest(t *testing.T) {
+	llm := &fakeCompactionLLM{responses: []string{`{"topics": ["Germany"]}`}}
+	c := &ConversationCompaction{llm: llm}
+	conv := newCompactionTestConversation()
+	reqNum := conv.RequestCounter()
+	conv.AddUserRequest(llms.TextContent{Text: "And what about France?"}) // A newer request is pending.
+
+	warmupCalls := 0
+	err := c.RunCompaction(context.Background(), reqNum, conv, func(context.Context, *model.Conversation) error {
+		warmupCalls++
+		return nil
+	})
+
+	require.NoError(t, err)
+	assert.Zero(t, llm.calls, "the compaction request must not be sent for an outdated request")
+	assert.Zero(t, warmupCalls, "the warmup must not run for an outdated request")
+}
+
 func TestRunCompactionRetries(t *testing.T) {
 	noWarmup := func(context.Context, *model.Conversation) error { return nil }
 
@@ -185,7 +205,7 @@ func TestRunCompactionRetries(t *testing.T) {
 		c := &ConversationCompaction{Retries: 2, llm: llm}
 		conv := newCompactionTestConversation()
 
-		err := c.RunCompaction(context.Background(), conv, noWarmup)
+		err := c.RunCompaction(context.Background(), conv.RequestCounter(), conv, noWarmup)
 
 		require.NoError(t, err)
 		assert.Equal(t, 2, llm.calls)
@@ -197,7 +217,7 @@ func TestRunCompactionRetries(t *testing.T) {
 		c := &ConversationCompaction{Retries: 1, llm: llm}
 		conv := newCompactionTestConversation()
 
-		err := c.RunCompaction(context.Background(), conv, noWarmup)
+		err := c.RunCompaction(context.Background(), conv.RequestCounter(), conv, noWarmup)
 
 		require.ErrorContains(t, err, "failed after 1 retries")
 		require.ErrorContains(t, err, "no conversation state JSON object found")
@@ -209,7 +229,7 @@ func TestRunCompactionRetries(t *testing.T) {
 		c := &ConversationCompaction{Retries: 0, llm: llm}
 		conv := newCompactionTestConversation()
 
-		err := c.RunCompaction(context.Background(), conv, noWarmup)
+		err := c.RunCompaction(context.Background(), conv.RequestCounter(), conv, noWarmup)
 
 		require.ErrorContains(t, err, "failed after 0 retries")
 		assert.Equal(t, 1, llm.calls)
@@ -226,7 +246,7 @@ func TestRunCompactionRephrasesLastMessage(t *testing.T) {
 		c := &ConversationCompaction{llm: llm}
 		conv := newCompactionTestConversation()
 
-		err := c.RunCompaction(context.Background(), conv, noWarmup)
+		err := c.RunCompaction(context.Background(), conv.RequestCounter(), conv, noWarmup)
 
 		require.NoError(t, err)
 		msgs := conv.State().Messages
@@ -243,7 +263,7 @@ func TestRunCompactionRephrasesLastMessage(t *testing.T) {
 		c := &ConversationCompaction{llm: llm}
 		conv := newCompactionTestConversation()
 
-		err := c.RunCompaction(context.Background(), conv, noWarmup)
+		err := c.RunCompaction(context.Background(), conv.RequestCounter(), conv, noWarmup)
 
 		require.NoError(t, err)
 		msgs := conv.State().Messages

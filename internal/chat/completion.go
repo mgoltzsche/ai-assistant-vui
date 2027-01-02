@@ -180,11 +180,16 @@ func (c *Completer) Run(ctx context.Context, requests <-chan ChatCompletionReque
 			// cache. The status note is left out: it is placed in front of the
 			// pending user request, which the warmup does not have, so it would
 			// never be part of a warmed prefix.
-			err = c.Compaction.RunCompaction(ctx, conv, func(ctx context.Context, warmupConv *model.Conversation) error {
+			err = c.Compaction.RunCompaction(ctx, req.RequestNum, conv, func(ctx context.Context, warmupConv *model.Conversation) error {
 				return c.LLM.WarmupChatCompletion(ctx, req.RequestNum, systemPrompt, toolDefs, warmupConv)
 			})
 			if err != nil {
-				slog.Error("conversation compaction failed", "err", err)
+				if conv.RequestCounter() > req.RequestNum {
+					// Expected: a newer request cancelled the compaction mid-flight.
+					slog.Debug("conversation compaction interrupted by a newer request", "err", err)
+				} else {
+					slog.Error("conversation compaction failed", "err", err)
+				}
 			}
 		}
 	}()

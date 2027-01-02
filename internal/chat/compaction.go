@@ -45,7 +45,12 @@ type ConversationCompaction struct {
 	llm llms.LLM
 }
 
-func (c *ConversationCompaction) RunCompaction(ctx context.Context, conv *model.Conversation, warmup func(context.Context, *model.Conversation) error) error {
+// RunCompaction compacts the conversation and warms up the cache for the
+// compacted state, unless a newer user request than reqNum is already pending:
+// it would queue behind them while their result is discarded as outdated
+// anyway. A newer request arriving mid-flight cancels them through the
+// conversation.
+func (c *ConversationCompaction) RunCompaction(ctx context.Context, reqNum int64, conv *model.Conversation, warmup func(context.Context, *model.Conversation) error) error {
 	if c.llm == nil {
 		httpClient := HTTPDoer(c.HTTPClient)
 		if c.HTTPClient != nil {
@@ -66,7 +71,10 @@ func (c *ConversationCompaction) RunCompaction(ctx context.Context, conv *model.
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	conv.AddCancelFunc(cancel)
+	if !conv.AddCancelFuncIfCurrent(reqNum, cancel) {
+		slog.Debug("skipping conversation compaction, a newer request is pending", "reqNum", reqNum)
+		return nil
+	}
 
 	state := conv.State()
 
